@@ -56,4 +56,8 @@ public final class SettlementBatchDto {
                     result.batches().stream().map(SettlementBatchResponse::from).toList());
         }
     }
+
+    public record SettlementBatchPageResponse(
+            List<SettlementBatchResponse> items,
+            @JsonProperty("next_cursor") String nextCursor) {}
 }
