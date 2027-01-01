@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"time"
 
@@ -94,6 +95,21 @@ func (p *FrankfurterRateProvider) Name() string {
 func (p *FrankfurterRateProvider) IsSupported(code string) bool {
 	_, ok := frankfurterSupportedCurrencies[code]
 	return ok
+}
+
+// BaseURL returns the configured upstream Frankfurter base URL.
+func (p *FrankfurterRateProvider) BaseURL() string {
+	return p.baseURL
+}
+
+// SupportedCurrencies returns the sorted ISO 4217 currencies served by Frankfurter/ECB.
+func (p *FrankfurterRateProvider) SupportedCurrencies() []string {
+	codes := make([]string, 0, len(frankfurterSupportedCurrencies))
+	for code := range frankfurterSupportedCurrencies {
+		codes = append(codes, code)
+	}
+	sort.Strings(codes)
+	return codes
 }
 
 // FetchRate queries GET /v1/latest?from={from}&to={to} and decodes the rate with json.Number

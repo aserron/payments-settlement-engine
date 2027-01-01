@@ -20,6 +20,7 @@ import { GroundTruthPanel } from "./components/GroundTruthPanel";
 import { LiveTelemetryPanel } from "./components/LiveTelemetryPanel";
 import { RunHistoryTable } from "./components/RunHistoryTable";
 import { LauncherParams, ScenarioLauncher } from "./components/ScenarioLauncher";
+import { ServiceOrchestrationPanel } from "./components/ServiceOrchestrationPanel";
 
 export function App() {
   const [theme, setTheme] = useState<"light" | "dark">("light");
@@ -35,6 +36,7 @@ export function App() {
   const [verifying, setVerifying] = useState<boolean>(false);
   const [lastSettlementSummary, setLastSettlementSummary] = useState<string | null>(null);
   const [lastFaultSummary, setLastFaultSummary] = useState<string | null>(null);
+  const [orchRefreshSignal, setOrchRefreshSignal] = useState<number>(0);
 
   const [params, setParams] = useState<LauncherParams>({
     preset: "steady-state",
@@ -83,6 +85,7 @@ export function App() {
         onDone: (snap) => {
           setTelemetry(snap);
           setStreamState("closed");
+          setOrchRefreshSignal((n) => n + 1);
           void refreshRuns().then((latest) => {
             const updated = latest.find((r) => r.run_id === runId);
             if (updated) setSelectedRun(updated);
@@ -103,6 +106,7 @@ export function App() {
     try {
       const res = await seedMerchants(params.seed, params.merchantCount);
       setStatusMessage(`Seeded ${res.created_count} merchants for seed ${res.seed}.`);
+      setOrchRefreshSignal((n) => n + 1);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to seed merchants.");
     } finally {
@@ -167,6 +171,7 @@ export function App() {
       setLastSettlementSummary(
         `Settlement complete: batches_created=${String(res.batches_created ?? 0)}, skipped_payout_hold=${String(res.skipped_payout_hold ?? 0)}, skipped_below_threshold=${String(res.skipped_below_threshold ?? 0)}`,
       );
+      setOrchRefreshSignal((n) => n + 1);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to trigger settlement.");
     }
@@ -177,6 +182,7 @@ export function App() {
     try {
       const res = await configureFxFaults(config);
       setLastFaultSummary(`FX faults updated: ${JSON.stringify(res)}`);
+      setOrchRefreshSignal((n) => n + 1);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to update FX faults.");
     }
@@ -238,6 +244,8 @@ export function App() {
           lastSettlementSummary={lastSettlementSummary}
           lastFaultSummary={lastFaultSummary}
         />
+
+        <ServiceOrchestrationPanel refreshSignal={orchRefreshSignal} />
 
         <GroundTruthPanel
           run={selectedRun}

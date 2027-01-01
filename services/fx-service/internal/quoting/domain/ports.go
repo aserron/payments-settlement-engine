@@ -12,6 +12,16 @@ type RateProvider interface {
 	FetchRate(ctx context.Context, from, to string) (FixedDecimal, error)
 }
 
+// CurrencyLister is optionally implemented by providers that expose their supported ISO currency catalog.
+type CurrencyLister interface {
+	SupportedCurrencies() []string
+}
+
+// UpstreamOriginProvider is optionally implemented by HTTP providers with a configured upstream base URL.
+type UpstreamOriginProvider interface {
+	BaseURL() string
+}
+
 // QuoteCache stores volatile, TTL-bounded active FX rates.
 type QuoteCache interface {
 	GetRate(ctx context.Context, from, to string) (FxQuote, bool, error)

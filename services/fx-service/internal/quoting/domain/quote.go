@@ -34,6 +34,39 @@ type FxRateList struct {
 	FetchedAt time.Time `json:"fetched_at"`
 }
 
+// FxStatsCounters captures real atomic runtime request, cache, and failover counts.
+type FxStatsCounters struct {
+	TotalRequests         int64 `json:"total_requests"`
+	CacheHits             int64 `json:"cache_hits"`
+	CacheMisses           int64 `json:"cache_misses"`
+	IdentityQuotes        int64 `json:"identity_quotes"`
+	PrimarySuccesses      int64 `json:"primary_successes"`
+	PrimaryErrors         int64 `json:"primary_errors"`
+	FallbackUses          int64 `json:"fallback_uses"`
+	OutageRejections      int64 `json:"outage_rejections"`
+	SingleflightCoalesced int64 `json:"singleflight_coalesced"`
+}
+
+// FxServiceStats exposes fx-service runtime configuration, counters, fault state, and cached quotes.
+type FxServiceStats struct {
+	Service            string          `json:"service"`
+	PrimaryProvider    string          `json:"primary_provider"`
+	FallbackProvider   string          `json:"fallback_provider"`
+	UpstreamOrigin     string          `json:"upstream_origin,omitempty"`
+	SpreadBps          int             `json:"spread_bps"`
+	CacheTTLSeconds    int             `json:"cache_ttl_seconds"`
+	UptimeSeconds      int64           `json:"uptime_seconds"`
+	StartedAt          time.Time       `json:"started_at"`
+	FetchedAt          time.Time       `json:"fetched_at"`
+	PrimaryCurrencies  []string        `json:"primary_currencies"`
+	FallbackCurrencies []string        `json:"fallback_currencies"`
+	Faults             FaultConfig     `json:"faults"`
+	CachedPairs        int             `json:"cached_pairs"`
+	CacheHitRatioPct   string          `json:"cache_hit_ratio_pct"`
+	Counters           FxStatsCounters `json:"counters"`
+	Rates              []FxQuote       `json:"rates"`
+}
+
 // FaultConfig defines deterministic fault-injection hooks for resilience testing.
 type FaultConfig struct {
 	OutageEnabled   bool `json:"outage_enabled"`

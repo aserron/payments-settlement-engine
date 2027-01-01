@@ -94,6 +94,24 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
+  /v1/fx/stats:
+    get:
+      operationId: getFxServiceStats
+      summary: Retrieve live fx-service stats, provider info, and cached rates
+      description: Returns runtime counters, configured providers, fault-injection flags, supported currencies, and active cached quotes.
+      tags:
+        - Quotes
+      responses:
+        "200":
+          description: Service telemetry returned.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FxServiceStats"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /v1/fx/admin/cache:
     delete:
       operationId: flushFxCache
@@ -251,3 +269,93 @@ components:
         primary_failover:
           type: boolean
           description: When true, forces the primary provider to fail over to the fallback provider.
+    FxStatsCounters:
+      type: object
+      required:
+        - total_requests
+        - cache_hits
+        - cache_misses
+        - identity_quotes
+        - primary_successes
+        - primary_errors
+        - fallback_uses
+        - outage_rejections
+        - singleflight_coalesced
+      properties:
+        total_requests:
+          type: integer
+        cache_hits:
+          type: integer
+        cache_misses:
+          type: integer
+        identity_quotes:
+          type: integer
+        primary_successes:
+          type: integer
+        primary_errors:
+          type: integer
+        fallback_uses:
+          type: integer
+        outage_rejections:
+          type: integer
+        singleflight_coalesced:
+          type: integer
+    FxServiceStats:
+      type: object
+      required:
+        - service
+        - primary_provider
+        - fallback_provider
+        - spread_bps
+        - cache_ttl_seconds
+        - uptime_seconds
+        - started_at
+        - fetched_at
+        - primary_currencies
+        - fallback_currencies
+        - faults
+        - cached_pairs
+        - cache_hit_ratio_pct
+        - counters
+        - rates
+      properties:
+        service:
+          type: string
+        primary_provider:
+          type: string
+        fallback_provider:
+          type: string
+        upstream_origin:
+          type: string
+        spread_bps:
+          type: integer
+        cache_ttl_seconds:
+          type: integer
+        uptime_seconds:
+          type: integer
+        started_at:
+          type: string
+          format: date-time
+        fetched_at:
+          type: string
+          format: date-time
+        primary_currencies:
+          type: array
+          items:
+            type: string
+        fallback_currencies:
+          type: array
+          items:
+            type: string
+        faults:
+          $ref: "#/components/schemas/FaultConfig"
+        cached_pairs:
+          type: integer
+        cache_hit_ratio_pct:
+          type: string
+        counters:
+          $ref: "#/components/schemas/FxStatsCounters"
+        rates:
+          type: array
+          items:
+            $ref: "#/components/schemas/FxQuote"

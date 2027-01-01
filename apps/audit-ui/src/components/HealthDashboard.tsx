@@ -2,17 +2,22 @@ import { useCallback, useEffect, useState } from "react";
 import {
   MetricsSummary,
   MetricsTimeseries,
-  ServiceHealthStatus,
-  fetchAllServicesHealth,
+  ServiceOrchestrationStatus,
+  fetchAllServicesOrchestration,
   fetchMetricsSummary,
   fetchMetricsTimeseries,
 } from "../api/client";
 
-export function HealthDashboard() {
+interface HealthDashboardProps {
+  onOpenFxPanel?: () => void;
+}
+
+export function HealthDashboard({ onOpenFxPanel }: HealthDashboardProps) {
   const [summary, setSummary] = useState<MetricsSummary | null>(null);
   const [timeseries, setTimeseries] = useState<MetricsTimeseries | null>(null);
-  const [services, setServices] = useState<ServiceHealthStatus[]>([]);
+  const [services, setServices] = useState<ServiceOrchestrationStatus[]>([]);
   const [bucket, setBucket] = useState<string>("5m");
+  const [pollSeconds, setPollSeconds] = useState<number>(10);
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
 
@@ -23,7 +28,7 @@ export function HealthDashboard() {
       const [sum, ts, svcs] = await Promise.all([
         fetchMetricsSummary(),
         fetchMetricsTimeseries(selectedBucket),
-        fetchAllServicesHealth(),
+        fetchAllServicesOrchestration(),
       ]);
       setSummary(sum);
       setTimeseries(ts);
@@ -31,7 +36,7 @@ export function HealthDashboard() {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load system health metrics.");
       try {
-        const svcs = await fetchAllServicesHealth();
+        const svcs = await fetchAllServicesOrchestration();
         setServices(svcs);
       } catch {
         // Keep best-effort service status list even if summary failed.
@@ -45,10 +50,18 @@ export function HealthDashboard() {
     void load(bucket);
   }, [bucket, load]);
 
+  useEffect(() => {
+    if (pollSeconds <= 0) return undefined;
+    const id = window.setInterval(() => {
+      void load(bucket);
+    }, pollSeconds * 1000);
+    return () => window.clearInterval(id);
+  }, [pollSeconds, bucket, load]);
+
   if (loading && !summary) {
     return (
       <section className="state-box" aria-live="polite">
-        <p>Loading system health metrics from audit-monitor-service...</p>
+        <p>Loading system health metrics and microservice orchestration telemetry...</p>
       </section>
     );
   }
@@ -87,9 +100,24 @@ export function HealthDashboard() {
         <div>
           <strong>Invariant Status:</strong> {bannerLabel}
         </div>
-        <button type="button" className="btn btn-sm" onClick={() => void load(bucket)} disabled={loading}>
-          Refresh Metrics
-        </button>
+        <div className="topbar-actions">
+          <div className="field" style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+            <label htmlFor="health-poll">Auto-refresh</label>
+            <select
+              id="health-poll"
+              value={pollSeconds}
+              onChange={(e) => setPollSeconds(Number(e.target.value))}
+            >
+              <option value={0}>Off</option>
+              <option value={5}>5s</option>
+              <option value={10}>10s</option>
+              <option value={30}>30s</option>
+            </select>
+          </div>
+          <button type="button" className="btn btn-sm" onClick={() => void load(bucket)} disabled={loading}>
+            Refresh Metrics
+          </button>
+        </div>
       </section>
 
       <div className="kpi-grid">
@@ -115,19 +143,26 @@ export function HealthDashboard() {
 
       <section className="panel">
         <div className="panel-header">
-          <h2>All Microservices Health Status</h2>
-          <button
-            type="button"
-            className="btn btn-sm"
-            onClick={() => void load(bucket)}
-            disabled={loading}
-          >
-            Check All Services
-          </button>
+          <h2>Microservices Orchestration &amp; Health</h2>
+          <div className="topbar-actions">
+            {onOpenFxPanel && (
+              <button type="button" className="btn btn-sm" onClick={onOpenFxPanel}>
+                Open FX Service Panel
+              </button>
+            )}
+            <button
+              type="button"
+              className="btn btn-sm"
+              onClick={() => void load(bucket)}
+              disabled={loading}
+            >
+              Check All Services
+            </button>
+          </div>
         </div>
         {services.length === 0 ? (
           <div className="state-box" aria-live="polite">
-            <p>Probing service health endpoints...</p>
+            <p>Probing service health and activity endpoints...</p>
           </div>
         ) : (
           <div className="table-wrap">
@@ -135,30 +170,46 @@ export function HealthDashboard() {
               <thead>
                 <tr>
                   <th>Service</th>
-                  <th>Stack & Store</th>
-                  <th>Status</th>
-                  <th>HTTP</th>
-                  <th>Latency</th>
+                  <th>Health</th>
+                  <th>Activity State</th>
+                  <th>Live Activity Telemetry</th>
+                  <th>HTTP / Latency</th>
+                  <th>Stack &amp; Store</th>
                   <th>Server Timestamp</th>
                 </tr>
               </thead>
               <tbody>
-                {services.map((svc) => (
-                  <tr key={svc.id}>
-                    <td className="mono">{svc.id}</td>
-                    <td>{svc.stack}</td>
-                    <td>
-                      <span
-                        className={`status-tag ${svc.healthy ? "status-pass" : "status-fail"}`}
-                      >
-                        {svc.healthy ? "HEALTHY" : svc.reportedStatus}
-                      </span>
-                    </td>
-                    <td className="mono">{svc.httpStatus ?? "ERR"}</td>
-                    <td className="mono">{svc.latencyMs} ms</td>
-                    <td className="mono">{svc.timestamp ?? svc.error ?? "n/a"}</td>
-                  </tr>
-                ))}
+                {services.map((svc) => {
+                  const activityTagClass =
+                    svc.activityState === "ACTIVE"
+                      ? "status-pass"
+                      : svc.activityState === "FAULT"
+                        ? "status-warn"
+                        : svc.activityState === "DEGRADED"
+                          ? "status-fail"
+                          : "";
+                  return (
+                    <tr key={svc.id}>
+                      <td className="mono">{svc.id}</td>
+                      <td>
+                        <span className={`status-tag ${svc.healthy ? "status-pass" : "status-fail"}`}>
+                          {svc.healthy ? "HEALTHY" : svc.reportedStatus}
+                        </span>
+                      </td>
+                      <td>
+                        <span className={`status-tag ${activityTagClass}`}>{svc.activityState}</span>
+                      </td>
+                      <td className="mono" style={{ whiteSpace: "normal", minWidth: 260 }}>
+                        {svc.activitySummary}
+                      </td>
+                      <td className="mono">
+                        {svc.httpStatus ?? "ERR"} / {svc.latencyMs} ms
+                      </td>
+                      <td>{svc.stack}</td>
+                      <td className="mono">{svc.timestamp ?? svc.error ?? "n/a"}</td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
