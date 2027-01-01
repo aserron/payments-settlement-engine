@@ -247,3 +247,97 @@ export function updateAlert(
     body: JSON.stringify({ status, note: note || undefined }),
   });
 }
+
+export interface ServiceHealthStatus {
+  id: string;
+  name: string;
+  stack: string;
+  endpoint: string;
+  healthy: boolean;
+  httpStatus: number | null;
+  latencyMs: number;
+  reportedStatus: string;
+  timestamp: string | null;
+  error: string | null;
+}
+
+const MONITORED_SERVICES: ReadonlyArray<{
+  id: string;
+  name: string;
+  stack: string;
+  endpoint: string;
+}> = [
+  {
+    id: "merchant-service",
+    name: "Merchant Registry",
+    stack: "Node 22 / NestJS + SQLite WAL",
+    endpoint: "/api/merchants/health",
+  },
+  {
+    id: "fx-service",
+    name: "FX Quoting Service",
+    stack: "Go 1.26 / Chi + Redis 7",
+    endpoint: "/api/fx/health",
+  },
+  {
+    id: "settlement-service",
+    name: "Settlement Engine",
+    stack: "Java 25 / Spring Boot 4.2 + PostgreSQL 17",
+    endpoint: "/api/settlement/health",
+  },
+  {
+    id: "audit-monitor-service",
+    name: "Audit & Monitor Service",
+    stack: "Python 3.13 / FastAPI + PostgreSQL 17",
+    endpoint: "/api/audit/health",
+  },
+  {
+    id: "traffic-simulator",
+    name: "Traffic Simulator",
+    stack: "Node 22 / Fastify + SQLite WAL",
+    endpoint: "/api/sim/health",
+  },
+];
+
+export async function fetchAllServicesHealth(): Promise<ServiceHealthStatus[]> {
+  return Promise.all(
+    MONITORED_SERVICES.map(async (svc) => {
+      const start = performance.now();
+      try {
+        const res = await fetch(svc.endpoint, { cache: "no-store" });
+        const latencyMs = Math.round(performance.now() - start);
+        if (!res.ok) {
+          return {
+            ...svc,
+            healthy: false,
+            httpStatus: res.status,
+            latencyMs,
+            reportedStatus: `HTTP ${res.status}`,
+            timestamp: null,
+            error: `Health probe returned HTTP ${res.status}`,
+          };
+        }
+        const body = (await res.json()) as { status?: string; timestamp?: string };
+        return {
+          ...svc,
+          healthy: body.status === "ok",
+          httpStatus: res.status,
+          latencyMs,
+          reportedStatus: body.status ?? "ok",
+          timestamp: body.timestamp ?? null,
+          error: null,
+        };
+      } catch (err) {
+        return {
+          ...svc,
+          healthy: false,
+          httpStatus: null,
+          latencyMs: Math.round(performance.now() - start),
+          reportedStatus: "UNREACHABLE",
+          timestamp: null,
+          error: err instanceof Error ? err.message : "Network error",
+        };
+      }
+    }),
+  );
+}

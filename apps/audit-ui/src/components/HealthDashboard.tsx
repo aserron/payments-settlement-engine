@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import {
   MetricsSummary,
   MetricsTimeseries,
+  ServiceHealthStatus,
+  fetchAllServicesHealth,
   fetchMetricsSummary,
   fetchMetricsTimeseries,
 } from "../api/client";
@@ -9,6 +11,7 @@ import {
 export function HealthDashboard() {
   const [summary, setSummary] = useState<MetricsSummary | null>(null);
   const [timeseries, setTimeseries] = useState<MetricsTimeseries | null>(null);
+  const [services, setServices] = useState<ServiceHealthStatus[]>([]);
   const [bucket, setBucket] = useState<string>("5m");
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string | null>(null);
@@ -17,14 +20,22 @@ export function HealthDashboard() {
     setLoading(true);
     setError(null);
     try {
-      const [sum, ts] = await Promise.all([
+      const [sum, ts, svcs] = await Promise.all([
         fetchMetricsSummary(),
         fetchMetricsTimeseries(selectedBucket),
+        fetchAllServicesHealth(),
       ]);
       setSummary(sum);
       setTimeseries(ts);
+      setServices(svcs);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load system health metrics.");
+      try {
+        const svcs = await fetchAllServicesHealth();
+        setServices(svcs);
+      } catch {
+        // Keep best-effort service status list even if summary failed.
+      }
     } finally {
       setLoading(false);
     }
@@ -94,7 +105,65 @@ export function HealthDashboard() {
           <p className="kpi-label">Active Settlement Currencies</p>
           <p className="kpi-value">{summary ? summary.volumes_by_currency.length : 0}</p>
         </div>
+        <div className="kpi-card">
+          <p className="kpi-label">Healthy Microservices</p>
+          <p className="kpi-value">
+            {services.filter((s) => s.healthy).length} / {services.length}
+          </p>
+        </div>
       </div>
+
+      <section className="panel">
+        <div className="panel-header">
+          <h2>All Microservices Health Status</h2>
+          <button
+            type="button"
+            className="btn btn-sm"
+            onClick={() => void load(bucket)}
+            disabled={loading}
+          >
+            Check All Services
+          </button>
+        </div>
+        {services.length === 0 ? (
+          <div className="state-box" aria-live="polite">
+            <p>Probing service health endpoints...</p>
+          </div>
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Service</th>
+                  <th>Stack & Store</th>
+                  <th>Status</th>
+                  <th>HTTP</th>
+                  <th>Latency</th>
+                  <th>Server Timestamp</th>
+                </tr>
+              </thead>
+              <tbody>
+                {services.map((svc) => (
+                  <tr key={svc.id}>
+                    <td className="mono">{svc.id}</td>
+                    <td>{svc.stack}</td>
+                    <td>
+                      <span
+                        className={`status-tag ${svc.healthy ? "status-pass" : "status-fail"}`}
+                      >
+                        {svc.healthy ? "HEALTHY" : svc.reportedStatus}
+                      </span>
+                    </td>
+                    <td className="mono">{svc.httpStatus ?? "ERR"}</td>
+                    <td className="mono">{svc.latencyMs} ms</td>
+                    <td className="mono">{svc.timestamp ?? svc.error ?? "n/a"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
 
       <section className="panel">
         <div className="panel-header">
