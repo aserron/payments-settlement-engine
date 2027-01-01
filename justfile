@@ -16,6 +16,7 @@ test-unit:
     pnpm --filter @pse/merchant-service test
     go -C services/fx-service test -race ./...
     mvn -f services/settlement-service/pom.xml -B test
+    uv --directory services/audit-monitor-service run pytest
 
 # Boot core headless stack (PostgreSQL, Redis, backend services)
 up:
