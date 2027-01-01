@@ -11,6 +11,7 @@
 
 ## Verification
 <!-- Exact commands run and observed results (linters, type checks, unit/integration tests) -->
+- [ ] Issue interrogation completed and ADR created/updated in `docs/adr/` (if architectural/invariant change)
 - [ ] Linters & type checks pass
 - [ ] All commits are signed (GPG/SSH)
 - [ ] Tests pass (TDD / invariants verified)

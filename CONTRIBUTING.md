@@ -2,6 +2,17 @@
 
 This repository follows a structured **Git Flow** workflow designed to maintain a clean, auditable engineering history where every branch, commit, and Pull Request documents intent and progression.
 
+## 0. Project Tracking & Issue Engagement Protocol
+
+- **GitHub Project:** [@aserron's Payments Settlement Engine (#21)](https://github.com/users/aserron/projects/21)
+- **Implementation Roadmap:** [docs/implementation-plan.md](docs/implementation-plan.md) (`PSE-001` through `PSE-019`, with native GitHub `blocked_by` dependencies across Phases 0–7).
+
+Before writing code for any issue:
+1. **Verify Dependencies:** Confirm all `blocked_by` issues in GitHub Project #21 are resolved.
+2. **Assign, Link Branch & Fill Metadata:** Assign the issue to `@aserron` by default, fill in its GitHub Project #21 metadata (`Status`, `Priority`, `Size`, `Estimate`, `Iteration`, labels), and link the issue with its working branch (e.g., `gh issue develop <num> --name <branch>` or GitHub Development link).
+3. **Interrogation Phase:** Conduct a focused interrogation to clarify scope boundaries, edge cases, financial invariants, API contracts, and acceptance criteria.
+4. **Create ADRs When Needed:** If the issue introduces or alters an architectural boundary, schema, protocol, financial invariant, or workflow rule, author an Architecture Decision Record in [docs/adr/](docs/adr/README.md) (`NNNN-<slug>.md`) before implementation.
+
 ## 1. Branching Strategy
 
 `main` is the protected integration branch. All work is performed on short-lived, intent-driven branches created from `main`:
