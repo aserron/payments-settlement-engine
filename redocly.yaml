@@ -1,0 +1,18 @@
+apis:
+  merchant@v1:
+    root: contracts/merchant.openapi.yaml
+  fx@v1:
+    root: contracts/fx.openapi.yaml
+  settlement@v1:
+    root: contracts/settlement.openapi.yaml
+  audit@v1:
+    root: contracts/audit.openapi.yaml
+  simulator@v1:
+    root: contracts/simulator.openapi.yaml
+
+extends:
+  - recommended
+
+rules:
+  # v1 services run on internal settlement-net / local Caddy without external auth schemes
+  security-defined: off

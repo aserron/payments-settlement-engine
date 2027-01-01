@@ -7,10 +7,9 @@ compose_file := "infra/docker-compose.yml"
 default:
     @just --list
 
-# Validate OpenAPI 3.1 contracts and RFC 9457 error schemas (wired in PSE-004)
+# Validate OpenAPI 3.1 contracts and RFC 9457 error schemas
 contracts-check:
-    @echo "Checking OpenAPI contracts in contracts/..."
-    @echo "OpenAPI linter hook will be wired in PSE-004."
+    pnpm run contracts:lint
 
 # Run unit tests across all initialized polyglot services
 test-unit:
