@@ -53,4 +53,28 @@ class Database:
                         ON audit.reconciliation_reports (id DESC)
                     """
                 )
+                cur.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS audit.alerts (
+                        id         UUID         PRIMARY KEY,
+                        dedup_key  VARCHAR(256) NOT NULL UNIQUE,
+                        code       VARCHAR(64)  NOT NULL,
+                        severity   VARCHAR(16)  NOT NULL
+                            CHECK (severity IN ('WARNING', 'CRITICAL')),
+                        status     VARCHAR(16)  NOT NULL
+                            CHECK (status IN ('OPEN', 'ACKNOWLEDGED', 'RESOLVED')),
+                        message    TEXT         NOT NULL,
+                        entity_id  VARCHAR(256) NULL,
+                        note       VARCHAR(500) NULL,
+                        created_at TIMESTAMPTZ  NOT NULL,
+                        updated_at TIMESTAMPTZ  NOT NULL
+                    )
+                    """
+                )
+                cur.execute(
+                    """
+                    CREATE INDEX IF NOT EXISTS idx_audit_alerts_status_severity
+                        ON audit.alerts (status, severity, created_at DESC)
+                    """
+                )
             conn.commit()

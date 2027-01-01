@@ -9,6 +9,9 @@ Independent read-only audit, financial invariant verification, end-to-end sale t
   2. `MERCHANT_PAYABLE` balance integrity (`credits - debits == sales net - paid payouts`)
   3. 1:1 active Sale-to-Batch mapping (`is_active = TRUE` uniqueness and batch totals)
   4. FX Quote expiry compliance (`expires_at >= sale.created_at` and matching locked rate)
+- **Sale Trace**: End-to-end lineage (`GET /v1/audit/trace/sales/{sale_id}`) aggregating immutable sale, FX quote snapshot, ledger entries (`SALE_INGESTION` + `BATCH_PAYOUT`), and full batch history (including released `REJECTED` batches).
+- **Stuck-State Alerts**: Detects `POSTED` sales older than `2x` cut-off (excluding `PAYOUT_HOLD` merchants and sub-threshold balances) and overdue `LOCKED` batches; persisted in `audit.alerts` with `OPEN` / `ACKNOWLEDGED` / `RESOLVED` lifecycle.
+- **Telemetry**: Read-only KPI summary (`GET /v1/metrics/summary`) and bucketed time-series (`GET /v1/metrics/timeseries`).
 
 ## Invariants
 

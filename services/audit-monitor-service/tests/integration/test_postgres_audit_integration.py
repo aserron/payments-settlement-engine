@@ -12,6 +12,13 @@ from fastapi.testclient import TestClient
 from testcontainers.postgres import PostgresContainer
 
 from audit_monitor.main import create_app
+from audit_monitor.monitoring.application.alert_service import AlertService
+from audit_monitor.monitoring.application.metrics_service import MetricsService
+from audit_monitor.monitoring.application.trace_service import SaleTraceService
+from audit_monitor.monitoring.infrastructure.merchant_client import HttpMerchantClient
+from audit_monitor.monitoring.infrastructure.postgres_repository import (
+    PostgresMonitoringRepository,
+)
 from audit_monitor.reconciliation.application.service import ReconciliationService
 from audit_monitor.reconciliation.infrastructure.fx_client import HttpFxQuoteClient
 from audit_monitor.reconciliation.infrastructure.postgres_repository import (
@@ -123,6 +130,20 @@ def test_audit_app_readonly_isolation_and_full_reconciliation() -> None:
                 "VALUES (%s, 'mrc_pg', 'USD', 1, 1050, 'PAID', %s, %s, %s)",
                 (batch_id, now, now, now),
             )
+            rejected_batch_id = uuid4()
+            conn.execute(
+                "INSERT INTO settlement.settlement_batches "
+                "(id, merchant_id, currency, item_count, total_net_minor, "
+                "status, failure_reason, cutoff_at, created_at, updated_at) "
+                "VALUES (%s, 'mrc_pg', 'USD', 1, 1050, 'REJECTED', 'BANK_TIMEOUT', %s, %s, %s)",
+                (rejected_batch_id, now - timedelta(seconds=60), now - timedelta(seconds=60), now),
+            )
+            conn.execute(
+                "INSERT INTO settlement.settlement_batch_items "
+                "(id, batch_id, sale_id, net_merchant_minor, is_active, created_at, released_at) "
+                "VALUES (%s, %s, %s, 1050, FALSE, %s, %s)",
+                (uuid4(), rejected_batch_id, sale_id, now - timedelta(seconds=60), now),
+            )
             conn.execute(
                 "INSERT INTO settlement.settlement_batch_items "
                 "(id, batch_id, sale_id, net_merchant_minor, is_active, created_at) "
@@ -183,14 +204,33 @@ def test_audit_app_readonly_isolation_and_full_reconciliation() -> None:
                 "http://fx-service:8082",
                 transport=httpx.MockTransport(fx_handler),
             )
-            repo = PostgresReconciliationRepository(db)
-            svc = ReconciliationService(
-                settlement_reader=repo,
-                report_repository=repo,
-                fx_client=fx_client,
-                clock=SystemClock(),
+            merchant_client = HttpMerchantClient(
+                "http://merchant-service:8081",
+                transport=httpx.MockTransport(lambda _r: httpx.Response(404)),
             )
-            app = create_app(reconciliation_service=svc)
+            repo = PostgresReconciliationRepository(db)
+            monitoring_repo = PostgresMonitoringRepository(db)
+            clock = SystemClock()
+            app = create_app(
+                reconciliation_service=ReconciliationService(
+                    settlement_reader=repo,
+                    report_repository=repo,
+                    fx_client=fx_client,
+                    clock=clock,
+                ),
+                trace_service=SaleTraceService(reader=monitoring_repo, fx_client=fx_client),
+                alert_service=AlertService(
+                    reader=monitoring_repo,
+                    alert_repo=monitoring_repo,
+                    merchant_client=merchant_client,
+                    clock=clock,
+                ),
+                metrics_service=MetricsService(
+                    reader=monitoring_repo,
+                    alert_repo=monitoring_repo,
+                    clock=clock,
+                ),
+            )
 
             with TestClient(app) as client:
                 ok_res = client.post("/v1/audit/reconcile")
@@ -201,6 +241,37 @@ def test_audit_app_readonly_isolation_and_full_reconciliation() -> None:
                 get_res = client.get(f"/v1/audit/reconciliations/{report_id}")
                 assert get_res.status_code == 200
                 assert get_res.json()["passed"] is True
+
+                # Trace returns full lineage for REJECTED-then-retried-then-PAID sale.
+                trace_res = client.get(f"/v1/audit/trace/sales/{sale_id}")
+                assert trace_res.status_code == 200
+                trace_body = trace_res.json()
+                assert trace_body["sale"]["status"] == "PAID"
+                assert trace_body["fx_quote"]["quote_id"] == "fxq_pg_1"
+                assert len(trace_body["ledger_entries"]) == 5
+                assert len(trace_body["batch_history"]) == 2
+                assert trace_body["batch_history"][0]["status"] == "REJECTED"
+                assert trace_body["batch_history"][0]["is_active"] is False
+                assert trace_body["batch_history"][1]["status"] == "PAID"
+                assert trace_body["batch_history"][1]["is_active"] is True
+
+                # Alerts & metrics work against Postgres as audit_app.
+                alerts_res = client.get("/v1/audit/alerts")
+                assert alerts_res.status_code == 200
+                assert alerts_res.json()["items"] == []
+
+                summary_res = client.get("/v1/metrics/summary")
+                assert summary_res.status_code == 200
+                assert summary_res.json()["total_sales"] == 1
+                assert summary_res.json()["last_reconciliation_passed"] is True
+
+                ts_res = client.get(
+                    "/v1/metrics/timeseries"
+                    "?from=2027-01-01T11:30:00Z&to=2027-01-01T12:30:00Z&bucket=5m"
+                )
+                assert ts_res.status_code == 200
+                assert ts_res.json()["points"][0]["sales_count"] == 1
+                assert ts_res.json()["points"][0]["settled_count"] == 1
 
                 # Flip quote to expired and confirm reconciliation fails.
                 expires = now - timedelta(seconds=1)
