@@ -31,7 +31,6 @@ public class RunSettlementUseCase {
     private final SettlementBatchRepositoryPort batchRepository;
     private final MerchantClientPort merchantClient;
     private final TransactionTemplate transactionTemplate;
-    private final UuidV7Generator uuidV7Generator;
     private final ClockPort clock;
 
     public RunSettlementUseCase(
@@ -42,7 +41,6 @@ public class RunSettlementUseCase {
         this.batchRepository = batchRepository;
         this.merchantClient = merchantClient;
         this.transactionTemplate = transactionTemplate;
-        this.uuidV7Generator = new UuidV7Generator(clock);
         this.clock = clock;
     }
 
@@ -176,7 +174,7 @@ public class RunSettlementUseCase {
         }
 
         Instant now = clock.now();
-        UUID batchId = uuidV7Generator.next();
+        UUID batchId = UuidV7Generator.generate(now.toEpochMilli());
         SettlementBatch batch = new SettlementBatch(
                 batchId,
                 merchant.id(),
@@ -191,7 +189,7 @@ public class RunSettlementUseCase {
 
         List<UUID> itemIds = new ArrayList<>(eligible.size());
         for (int i = 0; i < eligible.size(); i++) {
-            itemIds.add(uuidV7Generator.next());
+            itemIds.add(UuidV7Generator.generate(now.toEpochMilli()));
         }
 
         batchRepository.insertBatchWithItems(batch, eligible, itemIds);
