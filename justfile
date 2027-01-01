@@ -17,6 +17,7 @@ test-unit:
     go -C services/fx-service test -race ./...
     mvn -f services/settlement-service/pom.xml -B test
     uv --directory services/audit-monitor-service run pytest
+    pnpm --filter @pse/traffic-simulator test
 
 # Boot core headless stack (PostgreSQL, Redis, backend services)
 up:
