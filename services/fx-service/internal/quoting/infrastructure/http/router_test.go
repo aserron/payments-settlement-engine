@@ -1,0 +1,206 @@
+package http_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/aserron/payments-settlement-engine/services/fx-service/internal/quoting/application"
+	"github.com/aserron/payments-settlement-engine/services/fx-service/internal/quoting/domain"
+	"github.com/aserron/payments-settlement-engine/services/fx-service/internal/quoting/infrastructure/cache"
+	"github.com/aserron/payments-settlement-engine/services/fx-service/internal/quoting/infrastructure/faults"
+	fxhttp "github.com/aserron/payments-settlement-engine/services/fx-service/internal/quoting/infrastructure/http"
+	"github.com/aserron/payments-settlement-engine/services/fx-service/internal/quoting/infrastructure/provider"
+)
+
+type fixedClock struct{ now time.Time }
+
+func (c fixedClock) Now() time.Time { return c.now }
+
+func newTestRouter() http.Handler {
+	clock := fixedClock{now: time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)}
+	store := cache.NewMemoryStore(clock)
+	fc := faults.NewMemoryFaultController()
+	svc := application.NewQuotingService(
+		provider.NewPrimaryMockProvider(),
+		provider.NewFallbackMockProvider(),
+		store,
+		store,
+		fc,
+		clock,
+		50,
+		30*time.Second,
+	)
+	logger := slog.New(slog.NewJSONHandler(io.Discard, nil))
+	return fxhttp.NewRouter(svc, logger, clock)
+}
+
+func assertProblemDetails(t *testing.T, res *http.Response, wantStatus int) {
+	t.Helper()
+	if res.StatusCode != wantStatus {
+		t.Fatalf("status = %d, want %d", res.StatusCode, wantStatus)
+	}
+	if ct := res.Header.Get("Content-Type"); !strings.Contains(ct, "application/problem+json") {
+		t.Fatalf("Content-Type = %q, want application/problem+json", ct)
+	}
+	var pd fxhttp.ProblemDetails
+	if err := json.NewDecoder(res.Body).Decode(&pd); err != nil {
+		t.Fatalf("decode ProblemDetails: %v", err)
+	}
+	if pd.Status != wantStatus || pd.Type == "" || pd.Title == "" {
+		t.Fatalf("invalid ProblemDetails payload: %+v", pd)
+	}
+}
+
+func TestFxHttpEndpointsAndFaultHooks(t *testing.T) {
+	ts := httptest.NewServer(newTestRouter())
+	defer ts.Close()
+
+	// Health check.
+	res, err := http.Get(ts.URL + "/health")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("GET /health status = %d, want 200", res.StatusCode)
+	}
+	res.Body.Close()
+
+	// Obtain quote EUR -> USD.
+	res, err = http.Get(ts.URL + "/v1/fx/quote?from=EUR&to=USD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("GET /v1/fx/quote status = %d, want 200", res.StatusCode)
+	}
+	var q1 domain.FxQuote
+	if err := json.NewDecoder(res.Body).Decode(&q1); err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if q1.Provider != "primary-mock" || q1.SpreadBps != 50 {
+		t.Fatalf("unexpected quote: %+v", q1)
+	}
+
+	// Snapshot lookup.
+	res, err = http.Get(ts.URL + "/v1/fx/quotes/" + q1.QuoteID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("GET snapshot status = %d, want 200", res.StatusCode)
+	}
+	res.Body.Close()
+
+	// Missing snapshot -> 404 RFC 9457.
+	res, err = http.Get(ts.URL + "/v1/fx/quotes/fxq_missing")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertProblemDetails(t, res, http.StatusNotFound)
+	res.Body.Close()
+
+	// Invalid currency syntax -> 400 RFC 9457.
+	res, err = http.Get(ts.URL + "/v1/fx/quote?from=eur&to=USD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertProblemDetails(t, res, http.StatusBadRequest)
+	res.Body.Close()
+
+	// Unsupported pair -> 422 RFC 9457.
+	res, err = http.Get(ts.URL + "/v1/fx/quote?from=ZZZ&to=USD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertProblemDetails(t, res, http.StatusUnprocessableEntity)
+	res.Body.Close()
+
+	// Flush cache -> 204, rates empty, snapshot survives.
+	req, _ := http.NewRequest(http.MethodDelete, ts.URL+"/v1/fx/admin/cache", nil)
+	res, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusNoContent {
+		t.Fatalf("DELETE cache status = %d, want 204", res.StatusCode)
+	}
+	res.Body.Close()
+
+	res, err = http.Get(ts.URL + "/v1/fx/rates")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rateList domain.FxRateList
+	if err := json.NewDecoder(res.Body).Decode(&rateList); err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if len(rateList.Rates) != 0 {
+		t.Fatalf("expected 0 cached rates after flush, got %d", len(rateList.Rates))
+	}
+
+	res, err = http.Get(ts.URL + "/v1/fx/quotes/" + q1.QuoteID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("snapshot lost after flush: status = %d", res.StatusCode)
+	}
+	res.Body.Close()
+
+	// Missing required fault fields -> 400 RFC 9457.
+	req, _ = http.NewRequest(http.MethodPut, ts.URL+"/v1/fx/admin/faults", bytes.NewBufferString(`{"outage_enabled":true}`))
+	res, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertProblemDetails(t, res, http.StatusBadRequest)
+	res.Body.Close()
+
+	// Enable primary_failover -> fallback-mock serves quote.
+	req, _ = http.NewRequest(http.MethodPut, ts.URL+"/v1/fx/admin/faults", bytes.NewBufferString(`{"outage_enabled":false,"latency_ms":0,"primary_failover":true}`))
+	res, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("PUT faults status = %d, want 200", res.StatusCode)
+	}
+	res.Body.Close()
+
+	res, err = http.Get(ts.URL + "/v1/fx/quote?from=GBP&to=USD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var qFailover domain.FxQuote
+	if err := json.NewDecoder(res.Body).Decode(&qFailover); err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if qFailover.Provider != "fallback-mock" {
+		t.Fatalf("expected fallback-mock, got %q", qFailover.Provider)
+	}
+
+	// Enable outage -> fail fast 503 RFC 9457.
+	req, _ = http.NewRequest(http.MethodPut, ts.URL+"/v1/fx/admin/faults", bytes.NewBufferString(`{"outage_enabled":true,"latency_ms":0,"primary_failover":false}`))
+	res, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+
+	res, err = http.Get(ts.URL + "/v1/fx/quote?from=EUR&to=USD")
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertProblemDetails(t, res, http.StatusServiceUnavailable)
+	res.Body.Close()
+}
