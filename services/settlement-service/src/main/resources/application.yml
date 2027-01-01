@@ -23,3 +23,10 @@ settlement:
   clients:
     merchant-base-url: ${MERCHANT_SERVICE_URL:http://localhost:8081}
     fx-base-url: ${FX_SERVICE_URL:http://localhost:8082}
+  bank:
+    enabled: ${SETTLEMENT_BANK_ENABLED:true}
+    reject-merchant-prefix: ${SETTLEMENT_BANK_REJECT_MERCHANT_PREFIX:mrc_reject_}
+    reject-merchant-ids: ${SETTLEMENT_BANK_REJECT_MERCHANTS:}
+    reject-currencies: ${SETTLEMENT_BANK_REJECT_CURRENCIES:}
+    reject-exact-amount-minor: ${SETTLEMENT_BANK_REJECT_EXACT_AMOUNT_MINOR:}
+    max-single-payout-minor: ${SETTLEMENT_BANK_MAX_PAYOUT_MINOR:}
