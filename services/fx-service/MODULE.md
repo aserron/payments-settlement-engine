@@ -58,6 +58,7 @@ internal/quoting/
 | `FX_PRIMARY_PROVIDER` | `frankfurter` | Primary rate provider (`frankfurter` or `mock`) |
 | `FX_FRANKFURTER_BASE_URL` | `https://api.frankfurter.dev` | Frankfurter v1 API origin |
 | `FX_FRANKFURTER_TIMEOUT_MS` | `3000` | Upstream HTTP timeout in milliseconds |
+| `FX_FAULT_STORE` | `redis` | Runtime fault storage backend (`redis` or `memory`) |
 
 ## Local Commands
 

@@ -110,24 +110,19 @@ func (r *RedisStore) ListRates(ctx context.Context) ([]domain.FxQuote, error) {
 	return out, nil
 }
 
+var flushRatesLua = redis.NewScript(`
+local keys = redis.call('KEYS', ARGV[1])
+if #keys == 0 then
+  return 0
+end
+for i = 1, #keys, 500 do
+  redis.call('DEL', unpack(keys, i, math.min(i + 499, #keys)))
+end
+return #keys
+`)
+
 func (r *RedisStore) FlushRates(ctx context.Context) error {
-	var cursor uint64
-	for {
-		batch, next, err := r.client.Scan(ctx, cursor, rateKeyPrefix+"*", 100).Result()
-		if err != nil {
-			return err
-		}
-		if len(batch) > 0 {
-			if err := r.client.Del(ctx, batch...).Err(); err != nil {
-				return err
-			}
-		}
-		cursor = next
-		if cursor == 0 {
-			break
-		}
-	}
-	return nil
+	return flushRatesLua.Run(ctx, r.client, nil, rateKeyPrefix+"*").Err()
 }
 
 func (r *RedisStore) Ping(ctx context.Context) error {
