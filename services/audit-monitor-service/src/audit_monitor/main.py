@@ -1,0 +1,94 @@
+"""FastAPI application factory and production entrypoint for audit-monitor-service."""
+
+import logging
+import time
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from uuid import uuid4
+
+from fastapi import FastAPI, Request, Response
+
+from audit_monitor.reconciliation.application.service import ReconciliationService
+from audit_monitor.reconciliation.infrastructure.fx_client import HttpFxQuoteClient
+from audit_monitor.reconciliation.infrastructure.postgres_repository import (
+    PostgresReconciliationRepository,
+)
+from audit_monitor.reconciliation.infrastructure.router import router as reconciliation_router
+from audit_monitor.shared.domain.clock import SystemClock
+from audit_monitor.shared.infrastructure.config import Settings
+from audit_monitor.shared.infrastructure.database import Database
+from audit_monitor.shared.infrastructure.health import router as health_router
+from audit_monitor.shared.infrastructure.http_errors import register_exception_handlers
+
+logger = logging.getLogger("audit_monitor")
+
+
+def create_app(
+    *,
+    settings: Settings | None = None,
+    reconciliation_service: ReconciliationService | None = None,
+) -> FastAPI:
+    """Create and configure the audit-monitor-service FastAPI application."""
+    cfg = settings or Settings()
+
+    @asynccontextmanager
+    async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+        if reconciliation_service is not None:
+            app.state.reconciliation_service = reconciliation_service
+            yield
+            return
+
+        database = Database(cfg.db_url)
+        database.open()
+        database.ensure_audit_schema()
+
+        fx_client = HttpFxQuoteClient(cfg.fx_service_url)
+        repo = PostgresReconciliationRepository(database)
+        app.state.database = database
+        app.state.fx_client = fx_client
+        app.state.reconciliation_service = ReconciliationService(
+            settlement_reader=repo,
+            report_repository=repo,
+            fx_client=fx_client,
+            clock=SystemClock(),
+        )
+        try:
+            yield
+        finally:
+            fx_client.close()
+            database.close()
+
+    app = FastAPI(
+        title="Audit & Monitor Service API",
+        version="1.0.0",
+        lifespan=lifespan,
+    )
+    register_exception_handlers(app)
+
+    @app.middleware("http")
+    async def request_correlation(
+        request: Request,
+        call_next: Callable[[Request], Awaitable[Response]],
+    ) -> Response:
+        request_id = request.headers.get("X-Request-Id") or str(uuid4())
+        start = time.perf_counter()
+        response = await call_next(request)
+        duration_ms = int((time.perf_counter() - start) * 1000)
+        response.headers["X-Request-Id"] = request_id
+        logger.info(
+            "http_request service=audit-monitor-service request_id=%s method=%s path=%s "
+            "status=%d duration_ms=%d",
+            request_id,
+            request.method,
+            request.url.path,
+            response.status_code,
+            duration_ms,
+        )
+        return response
+
+    app.include_router(health_router)
+    app.include_router(reconciliation_router)
+    return app
+
+
+app = create_app()
