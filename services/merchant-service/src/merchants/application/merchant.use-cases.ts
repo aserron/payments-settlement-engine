@@ -3,7 +3,6 @@ import {
   Merchant,
   UpdateMerchantRulesInput,
 } from "../domain/merchant.entity";
-import { MerchantStatus } from "../domain/value-objects";
 
 export interface BulkCreateMerchantsInput {
   readonly merchants: CreateMerchantInput[];
