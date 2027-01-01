@@ -9,8 +9,8 @@ info:
     name: MIT
     identifier: MIT
 servers:
-  - url: http://localhost:8082
-    description: Local fx-service instance
+  - url: http://fx-service:8082
+    description: Docker Compose fx-service instance on settlement-net
 tags:
   - name: Quotes
     description: Spread-adjusted FX quotes and immutable historical snapshots.
@@ -90,6 +90,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/FxRateList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "503":
           $ref: "#/components/responses/ServiceUnavailable"
   /v1/fx/admin/cache:
@@ -102,6 +104,8 @@ paths:
       responses:
         "204":
           description: Cache flushed.
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "500":
           $ref: "#/components/responses/InternalError"
   /v1/fx/admin/faults:
@@ -140,6 +144,8 @@ paths:
             application/json:
               schema:
                 $ref: "./common/problem-details.yaml#/components/schemas/HealthResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
 components:
   responses:
     BadRequest:

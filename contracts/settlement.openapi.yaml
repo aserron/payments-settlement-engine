@@ -9,8 +9,8 @@ info:
     name: MIT
     identifier: MIT
 servers:
-  - url: http://localhost:8083
-    description: Local settlement-service instance
+  - url: http://settlement-service:8083
+    description: Docker Compose settlement-service instance on settlement-net
 tags:
   - name: Sales
     description: Immutable sale ingestion and lookup endpoints.
@@ -352,6 +352,8 @@ paths:
             application/json:
               schema:
                 $ref: "./common/problem-details.yaml#/components/schemas/HealthResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
 components:
   parameters:
     BatchId:

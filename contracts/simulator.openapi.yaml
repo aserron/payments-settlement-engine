@@ -9,8 +9,8 @@ info:
     name: MIT
     identifier: MIT
 servers:
-  - url: http://localhost:8085
-    description: Local traffic-simulator instance
+  - url: http://traffic-simulator:8085
+    description: Docker Compose traffic-simulator instance on settlement-net
 tags:
   - name: Presets
     description: Adversarial workload presets loaded from `presets/`.
@@ -35,6 +35,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/PresetList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
   /v1/sim/setup/merchants:
     post:
       operationId: seedSimMerchants
@@ -96,6 +98,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/SimRunList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
   /v1/sim/runs/{run_id}:
     get:
       operationId: getSimRun
@@ -199,6 +203,8 @@ paths:
               schema:
                 type: object
                 additionalProperties: true
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "502":
           $ref: "#/components/responses/BadGateway"
   /v1/sim/actions/faults:
@@ -252,6 +258,8 @@ paths:
             application/json:
               schema:
                 $ref: "./common/problem-details.yaml#/components/schemas/HealthResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
 components:
   parameters:
     RunId:

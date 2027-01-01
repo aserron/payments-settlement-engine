@@ -10,8 +10,8 @@ info:
     name: MIT
     identifier: MIT
 servers:
-  - url: http://localhost:8084
-    description: Local audit-monitor-service instance
+  - url: http://audit-monitor-service:8084
+    description: Docker Compose audit-monitor-service instance on settlement-net
 tags:
   - name: Reconciliation
     description: Independent financial invariant verification and historical audit reports.
@@ -41,6 +41,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/ReconciliationReport"
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "500":
           $ref: "#/components/responses/InternalError"
   /v1/audit/reconciliations:
@@ -187,6 +189,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/MetricsSummary"
+        "400":
+          $ref: "#/components/responses/BadRequest"
   /v1/metrics/timeseries:
     get:
       operationId: getMetricsTimeseries
@@ -234,6 +238,8 @@ paths:
             application/json:
               schema:
                 $ref: "./common/problem-details.yaml#/components/schemas/HealthResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
 components:
   responses:
     BadRequest:

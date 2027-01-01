@@ -9,8 +9,8 @@ info:
     name: MIT
     identifier: MIT
 servers:
-  - url: http://localhost:8081
-    description: Local merchant-service instance
+  - url: http://merchant-service:8081
+    description: Docker Compose merchant-service instance on settlement-net
 tags:
   - name: Merchants
     description: Merchant onboarding, lookup, rule updates, and status transitions.
@@ -185,6 +185,8 @@ paths:
             application/json:
               schema:
                 $ref: "./common/problem-details.yaml#/components/schemas/HealthResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
 components:
   parameters:
     MerchantId:
