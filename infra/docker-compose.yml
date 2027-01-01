@@ -166,6 +166,19 @@ services:
     networks:
       - settlement-net
 
+  pg-browser:
+    image: adminer:4-standalone
+    profiles: ["ui"]
+    environment:
+      ADMINER_DEFAULT_SERVER: postgres
+    ports:
+      - "${PG_BROWSER_HOST_PORT:-5050}:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - settlement-net
+
   simulator-ui:
     build:
       context: ..

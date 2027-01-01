@@ -31,6 +31,9 @@ export function App() {
           <p>Read-only financial invariant verification, lineage tracing, and operational alerts.</p>
         </div>
         <div className="topbar-actions">
+          <a className="btn btn-sm" href="http://localhost:5050" target="_blank" rel="noreferrer">
+            PostgreSQL Browser
+          </a>
           <a className="btn btn-sm" href="/sim/">
             Open Simulator UI
           </a>
