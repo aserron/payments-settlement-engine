@@ -146,8 +146,13 @@ public class RunSettlementUseCase {
         List<SettlementBatch> batches = new ArrayList<>();
 
         for (String currency : currencies) {
+            MerchantProfile freshProfile = merchantClient.getMerchant(merchant.id());
+            if (freshProfile.isPayoutHold()) {
+                return new MerchantOutcome(1, skippedBelowThreshold, batches);
+            }
+
             CurrencyOutcome outcome = transactionTemplate.execute(
-                    status -> netMerchantCurrency(merchant, currency, cutoffAt));
+                    status -> netMerchantCurrency(freshProfile, currency, cutoffAt));
             if (outcome == null) {
                 continue;
             }

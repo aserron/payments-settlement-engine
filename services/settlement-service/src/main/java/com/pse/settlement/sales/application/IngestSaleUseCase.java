@@ -23,7 +23,7 @@ import java.util.Optional;
 import java.util.UUID;
 import java.util.regex.Pattern;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 public class IngestSaleUseCase {
@@ -34,6 +34,7 @@ public class IngestSaleUseCase {
     private final LedgerRepositoryPort ledgerRepository;
     private final MerchantClientPort merchantClient;
     private final FxClientPort fxClient;
+    private final TransactionTemplate transactionTemplate;
     private final ClockPort clock;
 
     public IngestSaleUseCase(
@@ -41,11 +42,13 @@ public class IngestSaleUseCase {
             LedgerRepositoryPort ledgerRepository,
             MerchantClientPort merchantClient,
             FxClientPort fxClient,
+            TransactionTemplate transactionTemplate,
             ClockPort clock) {
         this.saleRepository = saleRepository;
         this.ledgerRepository = ledgerRepository;
         this.merchantClient = merchantClient;
         this.fxClient = fxClient;
+        this.transactionTemplate = transactionTemplate;
         this.clock = clock;
     }
 
@@ -57,7 +60,6 @@ public class IngestSaleUseCase {
 
     public record Result(Sale sale, boolean created) {}
 
-    @Transactional
     public Result ingest(Command cmd) {
         validate(cmd);
 
@@ -68,13 +70,14 @@ public class IngestSaleUseCase {
         String payloadHash = PayloadHashCalculator.compute(
                 merchantId, transactionId, amountMinor, presentmentCurrency);
 
-        // Fast-path idempotency / conflict check before external calls.
+        // Fast-path replay lookup without holding a database transaction across HTTP calls.
         Optional<Sale> existingFast =
                 saleRepository.findByMerchantAndTransactionId(merchantId, transactionId);
         if (existingFast.isPresent()) {
             return resolveReplay(existingFast.get(), payloadHash);
         }
 
+        // External RPCs run outside any database transaction to avoid Hikari pool starvation.
         MerchantProfile merchant = merchantClient.getMerchant(merchantId);
         if (merchant.isSuspended()) {
             throw DomainException.unprocessable(
@@ -82,48 +85,51 @@ public class IngestSaleUseCase {
                     "Merchant '" + merchantId + "' is SUSPENDED and cannot accept new sales.");
         }
 
-        Instant createdAt = clock.now();
+        Instant quotedAt = clock.now();
         FxQuoteSnapshot fxQuote = null;
         if (!presentmentCurrency.equals(merchant.settlementCurrency())) {
             fxQuote = fxClient.getQuote(presentmentCurrency, merchant.settlementCurrency());
         }
 
         SaleValuation valuation = SaleValuationCalculator.evaluate(
-                amountMinor, presentmentCurrency, merchant, fxQuote, createdAt);
+                amountMinor, presentmentCurrency, merchant, fxQuote, quotedAt);
 
-        UUID saleId = UuidV7Generator.generate(createdAt.toEpochMilli());
-        Sale sale = new Sale(
-                saleId,
-                merchantId,
-                transactionId,
-                payloadHash,
-                amountMinor,
-                presentmentCurrency,
-                merchant.settlementCurrency(),
-                valuation.settlementGrossMinor(),
-                valuation.feeMinor(),
-                valuation.netMerchantMinor(),
-                valuation.fxQuoteId(),
-                valuation.lockedRate(),
-                SaleStatus.POSTED,
-                null,
-                createdAt);
+        return transactionTemplate.execute(status -> {
+            Instant createdAt = clock.now();
+            UUID saleId = UuidV7Generator.generate(createdAt.toEpochMilli());
+            Sale sale = new Sale(
+                    saleId,
+                    merchantId,
+                    transactionId,
+                    payloadHash,
+                    amountMinor,
+                    presentmentCurrency,
+                    merchant.settlementCurrency(),
+                    valuation.settlementGrossMinor(),
+                    valuation.feeMinor(),
+                    valuation.netMerchantMinor(),
+                    valuation.fxQuoteId(),
+                    valuation.lockedRate(),
+                    SaleStatus.POSTED,
+                    null,
+                    createdAt);
 
-        boolean inserted = saleRepository.insertIfAbsent(sale);
-        if (!inserted) {
-            Sale winner = saleRepository
-                    .findByMerchantAndTransactionId(merchantId, transactionId)
-                    .orElseThrow(() -> DomainException.conflict(
-                            "SALE_CONFLICT", "Concurrent sale conflict occurred."));
-            return resolveReplay(winner, payloadHash);
-        }
+            boolean inserted = saleRepository.insertIfAbsent(sale);
+            if (!inserted) {
+                Sale winner = saleRepository
+                        .findByMerchantAndTransactionId(merchantId, transactionId)
+                        .orElseThrow(() -> DomainException.conflict(
+                                "SALE_CONFLICT", "Concurrent sale conflict occurred."));
+                return resolveReplay(winner, payloadHash);
+            }
 
-        UUID journalId = UuidV7Generator.generate(createdAt.toEpochMilli());
-        LedgerJournal journal = SaleValuationCalculator.buildSaleJournal(
-                journalId, saleId, merchantId, merchant.settlementCurrency(), valuation, createdAt);
-        ledgerRepository.insertJournalWithEntries(journal);
+            UUID journalId = UuidV7Generator.generate(createdAt.toEpochMilli());
+            LedgerJournal journal = SaleValuationCalculator.buildSaleJournal(
+                    journalId, saleId, merchantId, merchant.settlementCurrency(), valuation, createdAt);
+            ledgerRepository.insertJournalWithEntries(journal);
 
-        return new Result(sale, true);
+            return new Result(sale, true);
+        });
     }
 
     private Result resolveReplay(Sale existing, String incomingHash) {

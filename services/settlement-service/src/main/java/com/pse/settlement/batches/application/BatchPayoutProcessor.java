@@ -12,6 +12,7 @@ import com.pse.settlement.ledger.domain.LedgerJournal;
 import com.pse.settlement.ledger.domain.LedgerRepositoryPort;
 import com.pse.settlement.shared.domain.ClockPort;
 import com.pse.settlement.shared.domain.UuidV7Generator;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -20,6 +21,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 @Service
 public class BatchPayoutProcessor {
+
+    private static final Duration PAYOUT_CLAIM_LEASE = Duration.ofMinutes(5);
 
     private final BankPayoutPort bankPayoutPort;
     private final SettlementBatchRepositoryPort batchRepository;
@@ -41,18 +44,29 @@ public class BatchPayoutProcessor {
     }
 
     public SettlementBatch process(SettlementBatch lockedBatch) {
-        BankPayoutDecision decision = bankPayoutPort.disburse(lockedBatch);
-        return transactionTemplate.execute(status -> applyDecision(lockedBatch, decision));
+        Instant claimNow = clock.now();
+        UUID claimToken = UuidV7Generator.generate(claimNow.toEpochMilli());
+        Boolean claimed = transactionTemplate.execute(status -> batchRepository.claimForPayout(
+                lockedBatch.id(), claimToken, claimNow, claimNow.minus(PAYOUT_CLAIM_LEASE)));
+        if (!Boolean.TRUE.equals(claimed)) {
+            throw new IllegalStateException(
+                    "Batch " + lockedBatch.id() + " is already claimed or no longer LOCKED; refusing concurrent disbursement.");
+        }
+
+        String idempotencyKey = "payout:" + lockedBatch.id();
+        BankPayoutDecision decision = bankPayoutPort.disburse(lockedBatch, idempotencyKey);
+        return transactionTemplate.execute(status -> applyDecision(lockedBatch, claimToken, decision));
     }
 
-    private SettlementBatch applyDecision(SettlementBatch lockedBatch, BankPayoutDecision decision) {
+    private SettlementBatch applyDecision(
+            SettlementBatch lockedBatch, UUID claimToken, BankPayoutDecision decision) {
         Instant now = clock.now();
         return switch (decision) {
             case BankPayoutDecision.Paid ignored -> {
-                boolean updated = batchRepository.markPaidIfLocked(lockedBatch.id(), now);
+                boolean updated = batchRepository.markPaidIfClaimed(lockedBatch.id(), claimToken, now);
                 if (!updated) {
                     throw new IllegalStateException(
-                            "Batch " + lockedBatch.id() + " is no longer LOCKED; refusing double payout posting.");
+                            "Batch " + lockedBatch.id() + " claim expired or status changed; refusing double payout posting.");
                 }
 
                 String referenceId = lockedBatch.id().toString();
@@ -96,11 +110,11 @@ public class BatchPayoutProcessor {
                         now);
             }
             case BankPayoutDecision.Rejected rejected -> {
-                boolean updated = batchRepository.markRejectedIfLocked(
-                        lockedBatch.id(), rejected.failureReason(), now);
+                boolean updated = batchRepository.markRejectedIfClaimed(
+                        lockedBatch.id(), claimToken, rejected.failureReason(), now);
                 if (!updated) {
                     throw new IllegalStateException(
-                            "Batch " + lockedBatch.id() + " is no longer LOCKED; refusing rejection update.");
+                            "Batch " + lockedBatch.id() + " claim expired or status changed; refusing rejection update.");
                 }
                 yield new SettlementBatch(
                         lockedBatch.id(),
