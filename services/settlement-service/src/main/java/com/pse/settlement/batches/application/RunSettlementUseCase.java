@@ -5,6 +5,7 @@ import com.pse.settlement.batches.domain.EligibleSale;
 import com.pse.settlement.batches.domain.MerchantCurrencyKey;
 import com.pse.settlement.batches.domain.SettlementBatch;
 import com.pse.settlement.batches.domain.SettlementBatchRepositoryPort;
+import com.pse.settlement.batches.infrastructure.bank.SimulatedBankProperties;
 import com.pse.settlement.sales.domain.MerchantClientPort;
 import com.pse.settlement.sales.domain.MerchantProfile;
 import com.pse.settlement.shared.domain.ClockPort;
@@ -30,16 +31,22 @@ public class RunSettlementUseCase {
 
     private final SettlementBatchRepositoryPort batchRepository;
     private final MerchantClientPort merchantClient;
+    private final BatchPayoutProcessor batchPayoutProcessor;
+    private final SimulatedBankProperties bankProperties;
     private final TransactionTemplate transactionTemplate;
     private final ClockPort clock;
 
     public RunSettlementUseCase(
             SettlementBatchRepositoryPort batchRepository,
             MerchantClientPort merchantClient,
+            BatchPayoutProcessor batchPayoutProcessor,
+            SimulatedBankProperties bankProperties,
             TransactionTemplate transactionTemplate,
             ClockPort clock) {
         this.batchRepository = batchRepository;
         this.merchantClient = merchantClient;
+        this.batchPayoutProcessor = batchPayoutProcessor;
+        this.bankProperties = bankProperties;
         this.transactionTemplate = transactionTemplate;
         this.clock = clock;
     }
@@ -147,7 +154,10 @@ public class RunSettlementUseCase {
             if (outcome.belowThreshold()) {
                 skippedBelowThreshold++;
             } else if (outcome.batch() != null) {
-                batches.add(outcome.batch());
+                SettlementBatch resultBatch = bankProperties.isEnabled()
+                        ? batchPayoutProcessor.process(outcome.batch())
+                        : outcome.batch();
+                batches.add(resultBatch);
             }
         }
 
