@@ -4,7 +4,13 @@
   "version": "0.1.0",
   "description": "Polyglot distributed payments settlement engine monorepo",
   "packageManager": "pnpm@12.31.0",
+  "scripts": {
+    "contracts:lint": "redocly lint"
+  },
   "engines": {
     "node": ">=22 <23"
+  },
+  "devDependencies": {
+    "@redocly/cli": "^2.99.0"
   }
 }
