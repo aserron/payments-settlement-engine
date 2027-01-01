@@ -354,9 +354,7 @@ class PostgresMonitoringRepository:
 
     def get_last_reconciliation_passed(self) -> bool | None:
         with self._database.pool.connection() as conn, conn.cursor() as cur:
-            cur.execute(
-                "SELECT passed FROM audit.reconciliation_reports ORDER BY id DESC LIMIT 1"
-            )
+            cur.execute("SELECT passed FROM audit.reconciliation_reports ORDER BY id DESC LIMIT 1")
             row = cur.fetchone()
             return bool(row[0]) if row is not None else None
 

@@ -59,8 +59,10 @@ class Database:
                         id         UUID         PRIMARY KEY,
                         dedup_key  VARCHAR(256) NOT NULL UNIQUE,
                         code       VARCHAR(64)  NOT NULL,
-                        severity   VARCHAR(16)  NOT NULL CHECK (severity IN ('WARNING', 'CRITICAL')),
-                        status     VARCHAR(16)  NOT NULL CHECK (status IN ('OPEN', 'ACKNOWLEDGED', 'RESOLVED')),
+                        severity   VARCHAR(16)  NOT NULL
+                            CHECK (severity IN ('WARNING', 'CRITICAL')),
+                        status     VARCHAR(16)  NOT NULL
+                            CHECK (status IN ('OPEN', 'ACKNOWLEDGED', 'RESOLVED')),
                         message    TEXT         NOT NULL,
                         entity_id  VARCHAR(256) NULL,
                         note       VARCHAR(500) NULL,

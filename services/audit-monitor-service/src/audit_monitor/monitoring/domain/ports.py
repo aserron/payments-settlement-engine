@@ -39,9 +39,7 @@ class MonitoringReadPort(Protocol):
 
 
 class AlertRepositoryPort(Protocol):
-    def sync_alerts(
-        self, candidates: list[AlertCandidate], now: datetime
-    ) -> None: ...
+    def sync_alerts(self, candidates: list[AlertCandidate], now: datetime) -> None: ...
 
     def list_alerts(
         self,
