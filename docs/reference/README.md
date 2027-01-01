@@ -2,6 +2,10 @@
 
 This directory contains **authoritative technical reference documentation** for `payments-settlement-engine`.
 
+## Available Reference Docs
+
+- [Monorepo Folder Structure](repository-structure.md) — top-level directory layout, bounded context structure, and workspace/orchestration boundaries.
+
 ## Planned Reference Docs
 
 - Service port, protocol, and database role matrix (`settlement_app`, `audit_app`, SQLite WAL, Redis).
