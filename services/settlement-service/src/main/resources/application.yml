@@ -1,0 +1,25 @@
+server:
+  port: ${PORT:8083}
+
+spring:
+  application:
+    name: settlement-service
+  threads:
+    virtual:
+      enabled: true
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/payments_settlement?currentSchema=settlement}
+    username: ${DB_USERNAME:settlement_app}
+    password: ${DB_PASSWORD:settlement_dev_pass}
+    driver-class-name: org.postgresql.Driver
+  flyway:
+    enabled: true
+    schemas: settlement
+    default-schema: settlement
+    create-schemas: true
+    locations: classpath:db/migration
+
+settlement:
+  clients:
+    merchant-base-url: ${MERCHANT_SERVICE_URL:http://localhost:8081}
+    fx-base-url: ${FX_SERVICE_URL:http://localhost:8082}
