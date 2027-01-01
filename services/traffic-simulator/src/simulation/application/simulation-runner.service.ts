@@ -5,12 +5,31 @@ import {
   SimRun,
   WorkloadConfig,
 } from "../domain/entities";
-import { SettlementApiPort, SimRepositoryPort } from "../domain/ports";
+import {
+  FxApiPort,
+  SettlementApiPort,
+  SimRepositoryPort,
+} from "../domain/ports";
 import {
   DEFAULT_CURRENCY_WEIGHTS,
   generateWorkloadPlan,
 } from "../domain/workload-generator";
+import {
+  SimulationPreset,
+  YamlPresetLoader,
+} from "../infrastructure/presets/yaml-preset-loader";
 import { MerchantSetupService } from "./merchant-setup.service";
+
+export interface RunTelemetrySnapshot {
+  run_id: string;
+  status: string;
+  current_tps: number;
+  counters: SimOutcomeCounters;
+  latency_p50_ms: number;
+  latency_p95_ms: number;
+  latency_p99_ms: number;
+  timestamp: string;
+}
 
 export interface StartRunInput {
   preset?: string;
@@ -24,7 +43,21 @@ export interface StartRunInput {
 interface ActiveRun {
   controller: AbortController;
   counters: SimOutcomeCounters;
+  latenciesMs: number[];
+  startedAtMs: number;
   completion: Promise<void>;
+}
+
+function percentile(values: readonly number[], p: number): number {
+  if (values.length === 0) {
+    return 0;
+  }
+  const sorted = [...values].sort((a, b) => a - b);
+  const idx = Math.min(
+    sorted.length - 1,
+    Math.max(0, Math.ceil((p / 100) * sorted.length) - 1),
+  );
+  return Math.round(sorted[idx] * 100) / 100;
 }
 
 function emptyCounters(): SimOutcomeCounters {
@@ -60,14 +93,28 @@ export class SimulationRunnerService {
     private readonly repository: SimRepositoryPort,
     private readonly merchantSetup: MerchantSetupService,
     private readonly settlementApi: SettlementApiPort,
+    private readonly fxApi?: FxApiPort,
+    private readonly presetLoader?: YamlPresetLoader,
   ) {}
 
   async startRun(input: StartRunInput): Promise<SimRun> {
-    const seed = input.seed ?? 1001;
-    const tps = input.tps ?? 20;
-    const durationSeconds = input.duration_seconds ?? 2;
-    const duplicateRatioBps = input.duplicate_ratio_bps ?? 500;
-    const merchantCount = input.merchant_count ?? 10;
+    let preset: SimulationPreset | undefined;
+    if (input.preset !== undefined && input.preset !== "") {
+      preset = this.presetLoader?.get(input.preset);
+      if (!preset) {
+        throw DomainError.unprocessable(
+          "UNKNOWN_PRESET",
+          `Preset '${input.preset}' was not found.`,
+        );
+      }
+    }
+
+    const seed = input.seed ?? preset?.seed ?? 1001;
+    const tps = input.tps ?? preset?.tps ?? 20;
+    const durationSeconds = input.duration_seconds ?? preset?.duration_seconds ?? 2;
+    const duplicateRatioBps =
+      input.duplicate_ratio_bps ?? preset?.duplicate_ratio_bps ?? 500;
+    const merchantCount = input.merchant_count ?? preset?.merchant_count ?? 10;
 
     if (!Number.isInteger(seed)) {
       throw DomainError.badRequest("INVALID_SEED", "seed must be an integer.");
@@ -93,37 +140,97 @@ export class SimulationRunnerService {
     }
 
     const merchantIds = await this.merchantSetup.ensureMerchantIds(seed, merchantCount);
+    if (preset && this.fxApi) {
+      if (preset.fx_flush_cache) {
+        await this.fxApi.flushCache();
+      }
+      if (preset.fx_faults) {
+        await this.fxApi.configureFaults(preset.fx_faults);
+      }
+    }
+
     const config: WorkloadConfig = {
       seed,
       totalRequests: tps * durationSeconds,
       tps,
-      zipfExponent: 1.1,
+      zipfExponent: preset?.zipf_exponent ?? 1.1,
       duplicateRatioBps,
-      mutationRatioBps: 0,
-      crossMerchantDupRatioBps: 0,
-      currencyWeights: DEFAULT_CURRENCY_WEIGHTS,
-      ticketMedianMinor: 5000,
-      ticketSigma: 0.6,
+      mutationRatioBps: preset?.mutation_ratio_bps ?? 0,
+      crossMerchantDupRatioBps: preset?.cross_merchant_dup_ratio_bps ?? 0,
+      currencyWeights:
+        preset && preset.currency_weights.length > 0
+          ? preset.currency_weights
+          : DEFAULT_CURRENCY_WEIGHTS,
+      ticketMedianMinor: preset?.ticket_median_minor ?? 5000,
+      ticketSigma: preset?.ticket_sigma ?? 0.6,
     };
 
     const runId = randomUUID();
     const counters = emptyCounters();
+    const startedAtMs = Date.now();
     const run: SimRun = {
       run_id: runId,
-      preset: input.preset ?? null,
+      preset: preset?.name ?? null,
       status: "RUNNING",
       seed,
-      started_at: new Date().toISOString(),
+      started_at: new Date(startedAtMs).toISOString(),
       ended_at: null,
       counters,
     };
     this.repository.createRun(run);
 
     const controller = new AbortController();
-    const completion = this.executeWorkload(runId, config, merchantIds, counters, controller.signal);
-    this.activeRuns.set(runId, { controller, counters, completion });
+    const latenciesMs: number[] = [];
+    const restoreFxFaults = Boolean(preset?.restore_fx_faults_on_finish && this.fxApi);
+    const completion = this.executeWorkload(
+      runId,
+      config,
+      merchantIds,
+      counters,
+      latenciesMs,
+      restoreFxFaults,
+      controller.signal,
+    );
+    this.activeRuns.set(runId, {
+      controller,
+      counters,
+      latenciesMs,
+      startedAtMs,
+      completion,
+    });
 
     return run;
+  }
+
+  getTelemetry(runId: string): RunTelemetrySnapshot {
+    const run = this.getRun(runId);
+    const active = this.activeRuns.get(runId);
+    if (active) {
+      const elapsedSec = Math.max(0.1, (Date.now() - active.startedAtMs) / 1000);
+      return {
+        run_id: runId,
+        status: run.status,
+        current_tps: Math.round((active.counters.total_sent / elapsedSec) * 100) / 100,
+        counters: { ...active.counters },
+        latency_p50_ms: percentile(active.latenciesMs, 50),
+        latency_p95_ms: percentile(active.latenciesMs, 95),
+        latency_p99_ms: percentile(active.latenciesMs, 99),
+        timestamp: new Date().toISOString(),
+      };
+    }
+
+    const endMs = run.ended_at ? Date.parse(run.ended_at) : Date.now();
+    const elapsedSec = Math.max(0.1, (endMs - Date.parse(run.started_at)) / 1000);
+    return {
+      run_id: runId,
+      status: run.status,
+      current_tps: Math.round((run.counters.total_sent / elapsedSec) * 100) / 100,
+      counters: { ...run.counters },
+      latency_p50_ms: 0,
+      latency_p95_ms: 0,
+      latency_p99_ms: 0,
+      timestamp: new Date().toISOString(),
+    };
   }
 
   stopRun(runId: string): SimRun {
@@ -181,6 +288,8 @@ export class SimulationRunnerService {
     config: WorkloadConfig,
     merchantIds: readonly string[],
     counters: SimOutcomeCounters,
+    latenciesMs: number[],
+    restoreFxFaults: boolean,
     signal: AbortSignal,
   ): Promise<void> {
     const plan = generateWorkloadPlan(config, merchantIds);
@@ -191,8 +300,13 @@ export class SimulationRunnerService {
         if (signal.aborted) {
           break;
         }
+        const reqStart = performance.now();
         try {
           const outcome = await this.settlementApi.createSale(req, signal);
+          latenciesMs.push(performance.now() - reqStart);
+          if (latenciesMs.length > 2000) {
+            latenciesMs.shift();
+          }
           counters.total_sent++;
           if (outcome.status === 201 && outcome.sale) {
             counters.count_201++;
@@ -251,6 +365,17 @@ export class SimulationRunnerService {
         );
       }
     } finally {
+      if (restoreFxFaults && this.fxApi) {
+        try {
+          await this.fxApi.configureFaults({
+            outage_enabled: false,
+            latency_ms: 0,
+            primary_failover: false,
+          });
+        } catch {
+          // Best-effort fault reset when run finishes.
+        }
+      }
       this.activeRuns.delete(runId);
     }
   }

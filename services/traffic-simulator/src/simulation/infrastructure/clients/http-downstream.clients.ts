@@ -5,7 +5,14 @@ import {
   SettlementSaleOutcome,
   SettlementSalePayload,
 } from "../../domain/entities";
-import { MerchantApiPort, SettlementApiPort } from "../../domain/ports";
+import {
+  AuditApiPort,
+  AuditMetricsSummary,
+  FxApiPort,
+  FxFaultConfig,
+  MerchantApiPort,
+  SettlementApiPort,
+} from "../../domain/ports";
 
 export class HttpMerchantApiClient implements MerchantApiPort {
   constructor(private readonly baseUrl: string) {}
@@ -61,5 +68,149 @@ export class HttpSettlementApiClient implements SettlementApiPort {
       return { status: 201, sale };
     }
     return { status: response.status };
+  }
+
+  async runSettlement(body?: Record<string, unknown>): Promise<Record<string, unknown>> {
+    let response: Response;
+    try {
+      response = await fetch(`${this.baseUrl}/v1/settlements/run`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body ?? {}),
+      });
+    } catch {
+      throw DomainError.badGateway(
+        "SETTLEMENT_SERVICE_UNAVAILABLE",
+        "settlement-service is unreachable while triggering settlement.",
+      );
+    }
+
+    if (!response.ok) {
+      throw DomainError.badGateway(
+        "SETTLEMENT_SERVICE_ERROR",
+        `settlement-service returned HTTP ${response.status} during settlement run.`,
+      );
+    }
+    return (await response.json()) as Record<string, unknown>;
+  }
+
+  async countSalesByCurrency(currency: string): Promise<bigint> {
+    let count = 0n;
+    let cursor: string | null = null;
+    while (true) {
+      const params = new URLSearchParams({ currency, limit: "200" });
+      if (cursor) {
+        params.set("cursor", cursor);
+      }
+      const response = await fetch(`${this.baseUrl}/v1/sales?${params.toString()}`);
+      if (!response.ok) {
+        throw DomainError.badGateway(
+          "SETTLEMENT_SERVICE_ERROR",
+          `settlement-service returned HTTP ${response.status} while listing sales.`,
+        );
+      }
+      const page = (await response.json()) as {
+        items?: unknown[];
+        next_cursor?: string | null;
+      };
+      count += BigInt((page.items ?? []).length);
+      if (!page.next_cursor) {
+        break;
+      }
+      cursor = page.next_cursor;
+    }
+    return count;
+  }
+}
+
+export class HttpFxApiClient implements FxApiPort {
+  constructor(private readonly baseUrl: string) {}
+
+  async flushCache(): Promise<void> {
+    let response: Response;
+    try {
+      response = await fetch(`${this.baseUrl}/v1/fx/admin/cache`, {
+        method: "DELETE",
+      });
+    } catch {
+      throw DomainError.badGateway(
+        "FX_SERVICE_UNAVAILABLE",
+        "fx-service is unreachable while flushing cache.",
+      );
+    }
+    if (!response.ok) {
+      throw DomainError.badGateway(
+        "FX_SERVICE_ERROR",
+        `fx-service returned HTTP ${response.status} while flushing cache.`,
+      );
+    }
+  }
+
+  async configureFaults(config: FxFaultConfig): Promise<Record<string, unknown>> {
+    let response: Response;
+    try {
+      response = await fetch(`${this.baseUrl}/v1/fx/admin/faults`, {
+        method: "PUT",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(config),
+      });
+    } catch {
+      throw DomainError.badGateway(
+        "FX_SERVICE_UNAVAILABLE",
+        "fx-service is unreachable while configuring faults.",
+      );
+    }
+    if (!response.ok) {
+      throw DomainError.badGateway(
+        "FX_SERVICE_ERROR",
+        `fx-service returned HTTP ${response.status} while configuring faults.`,
+      );
+    }
+    return (await response.json()) as Record<string, unknown>;
+  }
+}
+
+export class HttpAuditApiClient implements AuditApiPort {
+  constructor(private readonly baseUrl: string) {}
+
+  async runReconciliation(): Promise<{ passed: boolean }> {
+    let response: Response;
+    try {
+      response = await fetch(`${this.baseUrl}/v1/audit/reconcile`, {
+        method: "POST",
+      });
+    } catch {
+      throw DomainError.badGateway(
+        "AUDIT_SERVICE_UNAVAILABLE",
+        "audit-monitor-service is unreachable during reconciliation.",
+      );
+    }
+    if (!response.ok) {
+      throw DomainError.badGateway(
+        "AUDIT_SERVICE_ERROR",
+        `audit-monitor-service returned HTTP ${response.status} during reconciliation.`,
+      );
+    }
+    const data = (await response.json()) as { passed?: boolean };
+    return { passed: Boolean(data.passed) };
+  }
+
+  async getMetricsSummary(): Promise<AuditMetricsSummary> {
+    let response: Response;
+    try {
+      response = await fetch(`${this.baseUrl}/v1/metrics/summary`);
+    } catch {
+      throw DomainError.badGateway(
+        "AUDIT_SERVICE_UNAVAILABLE",
+        "audit-monitor-service is unreachable while reading metrics summary.",
+      );
+    }
+    if (!response.ok) {
+      throw DomainError.badGateway(
+        "AUDIT_SERVICE_ERROR",
+        `audit-monitor-service returned HTTP ${response.status} while reading metrics summary.`,
+      );
+    }
+    return (await response.json()) as AuditMetricsSummary;
   }
 }

@@ -31,7 +31,6 @@ up-ui:
 down:
     docker compose -f {{compose_file}} --profile ui down
 
-# Run headless end-to-end ground-truth verification preset (wired in PSE-016)
+# Run headless end-to-end ground-truth verification preset
 verify preset="steady-state":
-    @echo "Running verification preset '{{preset}}'..."
-    @echo "End-to-end ground-truth verification will be wired in PSE-016."
+    node scripts/verify-preset.mjs {{preset}}
