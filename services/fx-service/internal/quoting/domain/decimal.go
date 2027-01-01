@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"math/big"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -15,12 +16,16 @@ const (
 	ScaleFactor int64 = 100_000_000
 	// MaxSpreadBps is the inclusive upper bound for spread in basis points (100%).
 	MaxSpreadBps = 10_000
+	// maxDecimalExponentMagnitude bounds exponent scaling to prevent oversized allocations.
+	maxDecimalExponentMagnitude = 100
 )
 
 var (
-	decimalPattern = regexp.MustCompile(`^[0-9]+(\.[0-9]{1,8})?$`)
-	scaleBig       = big.NewInt(ScaleFactor)
-	bpsDenom       = big.NewInt(MaxSpreadBps)
+	decimalPattern        = regexp.MustCompile(`^[0-9]+(\.[0-9]{1,8})?$`)
+	generalDecimalPattern = regexp.MustCompile(`^([0-9]+)(?:\.([0-9]+))?(?:[eE]([+-]?[0-9]+))?$`)
+	scaleBig              = big.NewInt(ScaleFactor)
+	bpsDenom              = big.NewInt(MaxSpreadBps)
+	tenBig                = big.NewInt(10)
 )
 
 // FixedDecimal represents a non-negative fixed-scale (8 fractional digits) decimal
@@ -51,6 +56,53 @@ func ParseFixedDecimal(raw string) (FixedDecimal, error) {
 		return FixedDecimal{}, fmt.Errorf("cannot parse fixed-scale decimal %q", raw)
 	}
 	return FixedDecimal{scaled: val}, nil
+}
+
+// ParseFixedDecimalRounded parses an arbitrary non-negative decimal or scientific-notation
+// string (such as an upstream JSON number with >8 fractional digits) into an exact 8-decimal
+// FixedDecimal using deterministic HALF_EVEN rounding without IEEE-754 floats.
+func ParseFixedDecimalRounded(raw string) (FixedDecimal, error) {
+	trimmed := strings.TrimSpace(raw)
+	matches := generalDecimalPattern.FindStringSubmatch(trimmed)
+	if matches == nil {
+		return FixedDecimal{}, fmt.Errorf("invalid decimal %q", raw)
+	}
+
+	intPart := matches[1]
+	fracPart := matches[2]
+	expPart := matches[3]
+
+	if len(intPart)+len(fracPart) > maxDecimalExponentMagnitude {
+		return FixedDecimal{}, fmt.Errorf("decimal mantissa too long: %q", raw)
+	}
+
+	exp := 0
+	if expPart != "" {
+		parsedExp, err := strconv.Atoi(expPart)
+		if err != nil || parsedExp < -maxDecimalExponentMagnitude || parsedExp > maxDecimalExponentMagnitude {
+			return FixedDecimal{}, fmt.Errorf("decimal exponent out of range: %q", raw)
+		}
+		exp = parsedExp
+	}
+
+	mantissa, ok := new(big.Int).SetString(intPart+fracPart, 10)
+	if !ok {
+		return FixedDecimal{}, fmt.Errorf("cannot parse decimal %q", raw)
+	}
+
+	shift := exp - len(fracPart) + ScaleDigits
+	if shift >= 0 {
+		factor := new(big.Int).Exp(tenBig, big.NewInt(int64(shift)), nil)
+		return FixedDecimal{scaled: new(big.Int).Mul(mantissa, factor)}, nil
+	}
+
+	denom := new(big.Int).Exp(tenBig, big.NewInt(int64(-shift)), nil)
+	return FixedDecimal{scaled: divRoundHalfEven(mantissa, denom)}, nil
+}
+
+// IsPositive reports whether the decimal is strictly greater than zero.
+func (d FixedDecimal) IsPositive() bool {
+	return d.scaled != nil && d.scaled.Sign() > 0
 }
 
 // Format renders the decimal with exactly 8 fractional digits.

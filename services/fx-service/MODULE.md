@@ -7,7 +7,7 @@ Time-bounded FX quoting microservice backed by Redis TTL caching, `golang.org/x/
 - **FxQuote**: Immutable, time-bounded exchange rate snapshot (`base_currency` -> `quote_currency`) with `base_rate`, commercial `spread_bps`, `effective_rate`, `provider`, `quoted_at`, and `expires_at`.
 - **Singleflight Coalescing**: Concurrent cache-miss requests for the same `(from, to)` pair collapse into a single upstream rate fetch via `golang.org/x/sync/singleflight`, returning the identical `quote_id` and `effective_rate`.
 - **Immutable Quote Snapshot**: Persisted separately from the volatile TTL rate cache (`fx:quote:{quote_id}` vs. `fx:rate:{FROM}:{TO}`). Flushing the rate cache (`DELETE /v1/fx/admin/cache`) never deletes historical quote snapshots.
-- **Provider Failover**: Primary (`primary-mock`) automatically falls back to `fallback-mock` on error or when `primary_failover` is enabled.
+- **Provider Failover**: Primary (`frankfurter` via `https://api.frankfurter.dev`, configurable via `FX_PRIMARY_PROVIDER`) automatically falls back to `fallback-mock` on upstream errors, timeouts, unsupported currency pairs (e.g. `UYU`, `ARS`, `CLP`, `COP`, `PEN`), or when `primary_failover` is enabled.
 - **Fault Injection**: Deterministic runtime controls (`outage_enabled`, `latency_ms`, `primary_failover`) for chaos and resilience testing.
 
 ## Invariants
@@ -30,7 +30,7 @@ internal/quoting/
     ├── cache/               # RedisStore (TTL cache + persistent snapshots) & MemoryStore
     ├── faults/              # Thread-safe FaultController
     ├── http/                # Chi router, RFC 9457 ProblemDetails writer, JSON slog middleware
-    └── provider/            # Deterministic primary-mock and fallback-mock rate providers
+    └── provider/            # Live Frankfurter HTTP rate provider (default) + deterministic mocks
 ```
 
 ## Contracts
@@ -55,6 +55,9 @@ internal/quoting/
 | `REDIS_ADDR` | `localhost:6379` | Redis server address (`host:port`) |
 | `FX_SPREAD_BPS` | `50` | Commercial spread applied in basis points |
 | `FX_CACHE_TTL_SECONDS` | `30` | Rate cache TTL in seconds |
+| `FX_PRIMARY_PROVIDER` | `frankfurter` | Primary rate provider (`frankfurter` or `mock`) |
+| `FX_FRANKFURTER_BASE_URL` | `https://api.frankfurter.dev` | Frankfurter v1 API origin |
+| `FX_FRANKFURTER_TIMEOUT_MS` | `3000` | Upstream HTTP timeout in milliseconds |
 
 ## Local Commands
 

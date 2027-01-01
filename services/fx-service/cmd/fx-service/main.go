@@ -3,17 +3,20 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/redis/go-redis/v9"
 
 	"github.com/aserron/payments-settlement-engine/services/fx-service/internal/quoting/application"
+	"github.com/aserron/payments-settlement-engine/services/fx-service/internal/quoting/domain"
 	"github.com/aserron/payments-settlement-engine/services/fx-service/internal/quoting/infrastructure/cache"
 	"github.com/aserron/payments-settlement-engine/services/fx-service/internal/quoting/infrastructure/faults"
 	fxhttp "github.com/aserron/payments-settlement-engine/services/fx-service/internal/quoting/infrastructure/http"
@@ -43,12 +46,33 @@ func envIntOrDefault(key string, fallback int) int {
 	return n
 }
 
+func buildPrimaryProvider() (domain.RateProvider, error) {
+	mode := strings.ToLower(strings.TrimSpace(envOrDefault("FX_PRIMARY_PROVIDER", "frankfurter")))
+	switch mode {
+	case "frankfurter":
+		baseURL := envOrDefault("FX_FRANKFURTER_BASE_URL", provider.DefaultFrankfurterBaseURL)
+		timeoutMs := envIntOrDefault("FX_FRANKFURTER_TIMEOUT_MS", int(provider.DefaultFrankfurterTimeout/time.Millisecond))
+		return provider.NewFrankfurterProvider(baseURL, time.Duration(timeoutMs)*time.Millisecond), nil
+	case "mock":
+		return provider.NewPrimaryMockProvider(), nil
+	default:
+		return nil, fmt.Errorf("unsupported FX_PRIMARY_PROVIDER %q (expected frankfurter or mock)", mode)
+	}
+}
+
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	port := envOrDefault("PORT", "8082")
 	redisAddr := envOrDefault("REDIS_ADDR", "localhost:6379")
 	spreadBps := envIntOrDefault("FX_SPREAD_BPS", 50)
 	cacheTTL := time.Duration(envIntOrDefault("FX_CACHE_TTL_SECONDS", 30)) * time.Second
+
+	primaryProvider, err := buildPrimaryProvider()
+	if err != nil {
+		logger.Error("invalid_configuration", "error", err)
+		os.Exit(1)
+	}
+	fallbackProvider := provider.NewFallbackMockProvider()
 
 	rdb := redis.NewClient(&redis.Options{
 		Addr: redisAddr,
@@ -59,8 +83,8 @@ func main() {
 	store := cache.NewRedisStore(rdb, clock)
 	faultCtrl := faults.NewMemoryFaultController()
 	svc := application.NewQuotingService(
-		provider.NewPrimaryMockProvider(),
-		provider.NewFallbackMockProvider(),
+		primaryProvider,
+		fallbackProvider,
 		store,
 		store,
 		faultCtrl,
@@ -81,7 +105,15 @@ func main() {
 	defer stop()
 
 	go func() {
-		logger.Info("listening", "service", "fx-service", "port", port, "redis_addr", redisAddr, "spread_bps", spreadBps, "cache_ttl_seconds", int(cacheTTL.Seconds()))
+		logger.Info("listening",
+			"service", "fx-service",
+			"port", port,
+			"redis_addr", redisAddr,
+			"primary_provider", primaryProvider.Name(),
+			"fallback_provider", fallbackProvider.Name(),
+			"spread_bps", spreadBps,
+			"cache_ttl_seconds", int(cacheTTL.Seconds()),
+		)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			logger.Error("server_error", "error", err)
 			os.Exit(1)

@@ -2,6 +2,7 @@ package application
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -59,11 +60,15 @@ func (s *QuotingService) GetQuote(ctx context.Context, from, to string) (domain.
 	if s.faults.Get().OutageEnabled {
 		return domain.FxQuote{}, fmt.Errorf("%w: outage fault injection enabled", domain.ErrServiceUnavailable)
 	}
-	if !s.primary.IsSupported(from) && !s.fallback.IsSupported(from) {
-		return domain.FxQuote{}, fmt.Errorf("%w: unsupported base currency %s", domain.ErrUnsupportedCurrencyPair, from)
+	var pairSupported bool
+	if from == to {
+		pairSupported = s.primary.IsSupported(from) || (s.fallback != nil && s.fallback.IsSupported(from))
+	} else {
+		pairSupported = (s.primary.IsSupported(from) && s.primary.IsSupported(to)) ||
+			(s.fallback != nil && s.fallback.IsSupported(from) && s.fallback.IsSupported(to))
 	}
-	if !s.primary.IsSupported(to) && !s.fallback.IsSupported(to) {
-		return domain.FxQuote{}, fmt.Errorf("%w: unsupported quote currency %s", domain.ErrUnsupportedCurrencyPair, to)
+	if !pairSupported {
+		return domain.FxQuote{}, fmt.Errorf("%w: unsupported currency pair %s/%s", domain.ErrUnsupportedCurrencyPair, from, to)
 	}
 
 	if from == to {
@@ -161,15 +166,28 @@ func (s *QuotingService) fetchWithFailover(
 	from, to string,
 	forceFailover bool,
 ) (domain.FixedDecimal, string, error) {
+	var primaryErr error
 	if !forceFailover {
 		rate, err := s.primary.FetchRate(ctx, from, to)
 		if err == nil {
 			return rate, s.primary.Name(), nil
 		}
+		primaryErr = err
 	}
 
-	rate, err := s.fallback.FetchRate(ctx, from, to)
-	if err != nil {
+	if s.fallback == nil {
+		if errors.Is(primaryErr, domain.ErrUnsupportedCurrencyPair) {
+			return domain.FixedDecimal{}, "", primaryErr
+		}
+		return domain.FixedDecimal{}, "", fmt.Errorf("%w: primary provider failed", domain.ErrServiceUnavailable)
+	}
+
+	rate, fallbackErr := s.fallback.FetchRate(ctx, from, to)
+	if fallbackErr != nil {
+		if errors.Is(fallbackErr, domain.ErrUnsupportedCurrencyPair) &&
+			(forceFailover || errors.Is(primaryErr, domain.ErrUnsupportedCurrencyPair)) {
+			return domain.FixedDecimal{}, "", fallbackErr
+		}
 		return domain.FixedDecimal{}, "", fmt.Errorf("%w: all providers failed", domain.ErrServiceUnavailable)
 	}
 	return rate, s.fallback.Name(), nil

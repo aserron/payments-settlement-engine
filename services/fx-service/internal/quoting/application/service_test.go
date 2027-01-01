@@ -228,3 +228,61 @@ func TestFaultHooksFailoverOutageAndLatency(t *testing.T) {
 		t.Fatalf("expected no upstream call during outage, got %d", fallback.calls.Load())
 	}
 }
+
+type restrictedStubProvider struct {
+	name      string
+	supported map[string]bool
+	rate      string
+	failErr   error
+	calls     atomic.Int64
+}
+
+func (p *restrictedStubProvider) Name() string { return p.name }
+
+func (p *restrictedStubProvider) IsSupported(code string) bool { return p.supported[code] }
+
+func (p *restrictedStubProvider) FetchRate(_ context.Context, from, to string) (domain.FixedDecimal, error) {
+	p.calls.Add(1)
+	if !p.IsSupported(from) || !p.IsSupported(to) {
+		return domain.FixedDecimal{}, domain.ErrUnsupportedCurrencyPair
+	}
+	if p.failErr != nil {
+		return domain.FixedDecimal{}, p.failErr
+	}
+	return domain.ParseFixedDecimal(p.rate)
+}
+
+func TestFailoverOnPrimaryUnsupportedOrPartialCurrencyMatrix(t *testing.T) {
+	clock := newFakeClock(time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC))
+	primary := &restrictedStubProvider{
+		name:      "frankfurter",
+		supported: map[string]bool{"USD": true, "EUR": true, "CNY": true},
+		rate:      "0.94473000",
+	}
+	fallback := &restrictedStubProvider{
+		name:      "fallback-mock",
+		supported: map[string]bool{"USD": true, "EUR": true, "UYU": true},
+		rate:      "42.55000000",
+	}
+	svc, _ := newTestService(primary, fallback, clock, 30*time.Second)
+
+	// USD->UYU unsupported on primary -> seamlessly falls back to fallback-mock.
+	q, err := svc.GetQuote(context.Background(), "USD", "UYU")
+	if err != nil {
+		t.Fatalf("USD->UYU unexpected error: %v", err)
+	}
+	if q.Provider != "fallback-mock" {
+		t.Fatalf("USD->UYU provider = %q, want fallback-mock", q.Provider)
+	}
+
+	// CNY->UYU has no common provider -> 422 ErrUnsupportedCurrencyPair (not 503).
+	if _, err := svc.GetQuote(context.Background(), "CNY", "UYU"); !errors.Is(err, domain.ErrUnsupportedCurrencyPair) {
+		t.Fatalf("CNY->UYU err = %v, want ErrUnsupportedCurrencyPair", err)
+	}
+
+	// CNY->USD supported by primary, but primary errors and fallback lacks CNY -> 503 ErrServiceUnavailable.
+	primary.failErr = errors.New("upstream 502")
+	if _, err := svc.GetQuote(context.Background(), "CNY", "USD"); !errors.Is(err, domain.ErrServiceUnavailable) {
+		t.Fatalf("CNY->USD during primary error = %v, want ErrServiceUnavailable", err)
+	}
+}

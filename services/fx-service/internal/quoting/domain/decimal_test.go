@@ -109,3 +109,37 @@ func TestComputeCrossRate(t *testing.T) {
 		t.Fatalf("ComputeCrossRate(EUR->USD) = %s, want 1.08695652", rate.Format())
 	}
 }
+
+func TestParseFixedDecimalRounded(t *testing.T) {
+	cases := []struct {
+		input string
+		want  string
+	}{
+		{"0.94473", "0.94473000"},
+		{"18522", "18522.00000000"},
+		{"0.000053989", "0.00005399"},
+		{"0.000053985", "0.00005398"}, // HALF_EVEN tie to even (8)
+		{"0.000053975", "0.00005398"}, // HALF_EVEN tie to even (8)
+		{"5.3989e-5", "0.00005399"},
+		{"1.25e2", "125.00000000"},
+	}
+
+	for _, tc := range cases {
+		d, err := domain.ParseFixedDecimalRounded(tc.input)
+		if err != nil {
+			t.Fatalf("ParseFixedDecimalRounded(%q) unexpected error: %v", tc.input, err)
+		}
+		if got := d.Format(); got != tc.want {
+			t.Fatalf("ParseFixedDecimalRounded(%q) = %s, want %s", tc.input, got, tc.want)
+		}
+		if !fixedScalePattern.MatchString(d.Format()) {
+			t.Fatalf("Format() = %q does not match OpenAPI FixedScaleDecimal pattern", d.Format())
+		}
+	}
+
+	for _, invalid := range []string{"", "-0.5", "abc", "1.", "NaN", "1e200"} {
+		if _, err := domain.ParseFixedDecimalRounded(invalid); err == nil {
+			t.Fatalf("ParseFixedDecimalRounded(%q) expected error, got nil", invalid)
+		}
+	}
+}

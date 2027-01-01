@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -203,4 +204,91 @@ func TestFxHttpEndpointsAndFaultHooks(t *testing.T) {
 	}
 	assertProblemDetails(t, res, http.StatusServiceUnavailable)
 	res.Body.Close()
+}
+
+func TestFxHttpWithFrankfurterPrimaryAndFallback(t *testing.T) {
+	var failUpstream atomic.Bool
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if failUpstream.Load() {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		from := r.URL.Query().Get("from")
+		to := r.URL.Query().Get("to")
+		if from == "USD" && to == "EUR" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"amount":1.0,"base":"USD","date":"2026-12-31","rates":{"EUR":0.94473}}`))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer upstream.Close()
+
+	clock := fixedClock{now: time.Date(2027, 1, 1, 12, 0, 0, 0, time.UTC)}
+	store := cache.NewMemoryStore(clock)
+	fc := faults.NewMemoryFaultController()
+	svc := application.NewQuotingService(
+		provider.NewFrankfurterProvider(upstream.URL, 2*time.Second),
+		provider.NewFallbackMockProvider(),
+		store,
+		store,
+		fc,
+		clock,
+		50,
+		30*time.Second,
+	)
+	ts := httptest.NewServer(fxhttp.NewRouter(svc, slog.New(slog.NewJSONHandler(io.Discard, nil)), clock))
+	defer ts.Close()
+
+	// 1. Live-style Frankfurter quote for USD -> EUR.
+	res, err := http.Get(ts.URL + "/v1/fx/quote?from=USD&to=EUR")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var qLive domain.FxQuote
+	if err := json.NewDecoder(res.Body).Decode(&qLive); err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if qLive.Provider != "frankfurter" || qLive.BaseRate != "0.94473000" {
+		t.Fatalf("unexpected frankfurter quote: %+v", qLive)
+	}
+
+	// 2. Pair absent from Frankfurter (USD -> UYU) automatically uses fallback-mock.
+	res, err = http.Get(ts.URL + "/v1/fx/quote?from=USD&to=UYU")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var qFallbackCurrency domain.FxQuote
+	if err := json.NewDecoder(res.Body).Decode(&qFallbackCurrency); err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if qFallbackCurrency.Provider != "fallback-mock" {
+		t.Fatalf("expected fallback-mock for USD/UYU, got %+v", qFallbackCurrency)
+	}
+
+	// 3. Upstream HTTP 502 triggers fallback-mock for USD -> GBP and persists snapshot.
+	failUpstream.Store(true)
+	res, err = http.Get(ts.URL + "/v1/fx/quote?from=USD&to=GBP")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var qUpstreamDown domain.FxQuote
+	if err := json.NewDecoder(res.Body).Decode(&qUpstreamDown); err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if qUpstreamDown.Provider != "fallback-mock" {
+		t.Fatalf("expected fallback-mock on upstream 502, got %+v", qUpstreamDown)
+	}
+
+	snapRes, err := http.Get(ts.URL + "/v1/fx/quotes/" + qUpstreamDown.QuoteID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapRes.StatusCode != http.StatusOK {
+		t.Fatalf("snapshot GET status = %d, want 200", snapRes.StatusCode)
+	}
+	snapRes.Body.Close()
 }
