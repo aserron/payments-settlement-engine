@@ -1,0 +1,474 @@
+openapi: 3.1.0
+info:
+  title: Audit & Monitor Service API
+  version: 1.0.0
+  description: |
+    Independent read-only audit service connected as `audit_app` (SELECT-only on `settlement.*`,
+    read/write on `audit.*`). Verifies the four financial invariants using `Decimal(ROUND_HALF_EVEN)`,
+    traces sale lineage, manages stuck-state alerts, and serves telemetry metrics.
+  license:
+    name: MIT
+    identifier: MIT
+servers:
+  - url: http://localhost:8084
+    description: Local audit-monitor-service instance
+tags:
+  - name: Reconciliation
+    description: Independent financial invariant verification and historical audit reports.
+  - name: Trace
+    description: End-to-end sale lineage aggregation.
+  - name: Alerts
+    description: Stuck-state operational alerts and acknowledgements.
+  - name: Metrics
+    description: Summary KPIs and time-series telemetry.
+  - name: System
+    description: Service health and liveness probes.
+paths:
+  /v1/audit/reconcile:
+    post:
+      operationId: runReconciliation
+      summary: Run independent financial invariant reconciliation
+      description: |
+        Verifies zero-sum ledger per `(journal_id, currency)`, `MERCHANT_PAYABLE` balance
+        integrity, 1:1 active Sale-to-Batch mapping, and FX quote expiry compliance.
+        Persists a timestamped report in `audit.*`.
+      tags:
+        - Reconciliation
+      responses:
+        "201":
+          description: Reconciliation report generated and persisted.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReconciliationReport"
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /v1/audit/reconciliations:
+    get:
+      operationId: listReconciliations
+      summary: List reconciliation reports
+      description: Returns historical timestamped reconciliation reports ordered newest first.
+      tags:
+        - Reconciliation
+      parameters:
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - name: cursor
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Paginated reconciliation reports.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReconciliationPage"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+  /v1/audit/reconciliations/{id}:
+    get:
+      operationId: getReconciliation
+      summary: Retrieve reconciliation report
+      description: Fetches a single persisted reconciliation report and its invariant checks.
+      tags:
+        - Reconciliation
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Reconciliation report found.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReconciliationReport"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /v1/audit/trace/sales/{sale_id}:
+    get:
+      operationId: traceSale
+      summary: Trace end-to-end sale lineage
+      description: Aggregates immutable Sale, FX quote snapshot, ledger entries, and batch history.
+      tags:
+        - Trace
+      parameters:
+        - name: sale_id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Full sale lineage returned.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SaleTrace"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /v1/audit/alerts:
+    get:
+      operationId: listAlerts
+      summary: List stuck-state operational alerts
+      description: Returns alerts excluding `PAYOUT_HOLD` and sub-threshold rollover merchants.
+      tags:
+        - Alerts
+      parameters:
+        - name: status
+          in: query
+          schema:
+            $ref: "#/components/schemas/AlertStatus"
+        - name: severity
+          in: query
+          schema:
+            $ref: "#/components/schemas/AlertSeverity"
+      responses:
+        "200":
+          description: List of alerts.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlertList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+  /v1/audit/alerts/{id}:
+    patch:
+      operationId: updateAlert
+      summary: Acknowledge or resolve an alert
+      description: Transitions an alert status (e.g., `OPEN` -> `ACKNOWLEDGED` or `RESOLVED`).
+      tags:
+        - Alerts
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateAlertRequest"
+      responses:
+        "200":
+          description: Alert updated.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Alert"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+  /v1/metrics/summary:
+    get:
+      operationId: getMetricsSummary
+      summary: Retrieve KPI summary metrics
+      description: Returns aggregate sales counts, settlement volume per currency, and invariant status.
+      tags:
+        - Metrics
+      responses:
+        "200":
+          description: Summary metrics returned.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MetricsSummary"
+  /v1/metrics/timeseries:
+    get:
+      operationId: getMetricsTimeseries
+      summary: Retrieve time-series telemetry
+      description: Returns bucketed sale and settlement throughput metrics over the requested window.
+      tags:
+        - Metrics
+      parameters:
+        - name: from
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: to
+          in: query
+          schema:
+            type: string
+            format: date-time
+        - name: bucket
+          in: query
+          description: Aggregation bucket duration (for example, `1m`, `5m`, `1h`).
+          schema:
+            type: string
+            default: "1m"
+      responses:
+        "200":
+          description: Time-series telemetry returned.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MetricsTimeseries"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+  /health:
+    get:
+      operationId: getAuditHealth
+      summary: Health check
+      description: Returns liveness status for audit-monitor-service.
+      tags:
+        - System
+      responses:
+        "200":
+          description: Service is healthy.
+          content:
+            application/json:
+              schema:
+                $ref: "./common/problem-details.yaml#/components/schemas/HealthResponse"
+components:
+  responses:
+    BadRequest:
+      description: Malformed request parameters.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "./common/problem-details.yaml#/components/schemas/ProblemDetails"
+    NotFound:
+      description: Requested report, trace, or alert not found.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "./common/problem-details.yaml#/components/schemas/ProblemDetails"
+    UnprocessableEntity:
+      description: Invalid alert status transition.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "./common/problem-details.yaml#/components/schemas/ProblemDetails"
+    InternalError:
+      description: Unexpected server error.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "./common/problem-details.yaml#/components/schemas/ProblemDetails"
+  schemas:
+    InvariantResult:
+      type: object
+      required:
+        - passed
+        - violation_count
+      properties:
+        passed:
+          type: boolean
+        violation_count:
+          type: integer
+          minimum: 0
+        details:
+          type: array
+          items:
+            type: string
+    ReconciliationReport:
+      type: object
+      description: Timestamped financial reconciliation result across all four invariants.
+      required:
+        - id
+        - passed
+        - zero_sum_ledger
+        - merchant_payable_integrity
+        - active_sale_batch_1to1
+        - fx_quote_expiry_compliance
+        - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        passed:
+          type: boolean
+        zero_sum_ledger:
+          $ref: "#/components/schemas/InvariantResult"
+        merchant_payable_integrity:
+          $ref: "#/components/schemas/InvariantResult"
+        active_sale_batch_1to1:
+          $ref: "#/components/schemas/InvariantResult"
+        fx_quote_expiry_compliance:
+          $ref: "#/components/schemas/InvariantResult"
+        created_at:
+          type: string
+          format: date-time
+    ReconciliationPage:
+      type: object
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReconciliationReport"
+        next_cursor:
+          type:
+            - string
+            - "null"
+    SaleTrace:
+      type: object
+      description: Aggregated lineage across Sale, FxQuote, Ledger Journal, and Settlement Batch history.
+      required:
+        - sale_id
+        - sale
+        - ledger_entries
+        - batch_history
+      properties:
+        sale_id:
+          type: string
+          format: uuid
+        sale:
+          type: object
+          additionalProperties: true
+        fx_quote:
+          type:
+            - object
+            - "null"
+          additionalProperties: true
+        ledger_entries:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        batch_history:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+    AlertStatus:
+      type: string
+      enum:
+        - OPEN
+        - ACKNOWLEDGED
+        - RESOLVED
+    AlertSeverity:
+      type: string
+      enum:
+        - WARNING
+        - CRITICAL
+    Alert:
+      type: object
+      required:
+        - id
+        - code
+        - severity
+        - status
+        - message
+        - created_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        code:
+          type: string
+        severity:
+          $ref: "#/components/schemas/AlertSeverity"
+        status:
+          $ref: "#/components/schemas/AlertStatus"
+        message:
+          type: string
+        entity_id:
+          type:
+            - string
+            - "null"
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+    AlertList:
+      type: object
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/Alert"
+    UpdateAlertRequest:
+      type: object
+      required:
+        - status
+      properties:
+        status:
+          $ref: "#/components/schemas/AlertStatus"
+        note:
+          type: string
+          maxLength: 500
+    CurrencyVolume:
+      type: object
+      required:
+        - currency
+        - gross_minor
+        - net_minor
+      properties:
+        currency:
+          $ref: "./common/problem-details.yaml#/components/schemas/CurrencyCode"
+        gross_minor:
+          $ref: "./common/problem-details.yaml#/components/schemas/MoneyMinor"
+        net_minor:
+          $ref: "./common/problem-details.yaml#/components/schemas/MoneyMinor"
+    MetricsSummary:
+      type: object
+      required:
+        - total_sales
+        - open_alerts
+        - last_reconciliation_passed
+        - volumes_by_currency
+      properties:
+        total_sales:
+          type: integer
+          format: int64
+          minimum: 0
+        open_alerts:
+          type: integer
+          minimum: 0
+        last_reconciliation_passed:
+          type:
+            - boolean
+            - "null"
+        volumes_by_currency:
+          type: array
+          items:
+            $ref: "#/components/schemas/CurrencyVolume"
+    TimeseriesPoint:
+      type: object
+      required:
+        - timestamp
+        - sales_count
+        - settled_count
+      properties:
+        timestamp:
+          type: string
+          format: date-time
+        sales_count:
+          type: integer
+          minimum: 0
+        settled_count:
+          type: integer
+          minimum: 0
+    MetricsTimeseries:
+      type: object
+      required:
+        - bucket
+        - points
+      properties:
+        bucket:
+          type: string
+        points:
+          type: array
+          items:
+            $ref: "#/components/schemas/TimeseriesPoint"
