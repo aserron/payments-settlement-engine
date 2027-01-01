@@ -1,0 +1,10 @@
+{
+  "name": "payments-settlement-engine",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Polyglot distributed payments settlement engine monorepo",
+  "packageManager": "pnpm@12.31.0",
+  "engines": {
+    "node": ">=22 <23"
+  }
+}
