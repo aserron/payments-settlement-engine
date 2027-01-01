@@ -1,14 +1,16 @@
 import { useEffect, useState } from "react";
 import { AlertsQueue } from "./components/AlertsQueue";
 import { BatchesAndBalances } from "./components/BatchesAndBalances";
+import { FxServicePanel } from "./components/FxServicePanel";
 import { HealthDashboard } from "./components/HealthDashboard";
 import { ReconciliationConsole } from "./components/ReconciliationConsole";
 import { SalesExplorer } from "./components/SalesExplorer";
 
-type ViewId = "health" | "reconciliation" | "sales" | "batches" | "alerts";
+type ViewId = "health" | "fx" | "reconciliation" | "sales" | "batches" | "alerts";
 
 const TABS: ReadonlyArray<{ id: ViewId; label: string }> = [
-  { id: "health", label: "Health" },
+  { id: "health", label: "Orchestration & Health" },
+  { id: "fx", label: "FX Service" },
   { id: "reconciliation", label: "Reconciliation" },
   { id: "sales", label: "Sales & Ledger" },
   { id: "batches", label: "Batches & Balances" },
@@ -28,7 +30,7 @@ export function App() {
       <header className="topbar">
         <div className="brand">
           <h1>Settlement Audit Console</h1>
-          <p>Read-only financial invariant verification, lineage tracing, and operational alerts.</p>
+          <p>Microservices orchestration telemetry, FX rate monitoring, and financial invariant audit.</p>
         </div>
         <div className="topbar-actions">
           <a className="btn btn-sm" href="http://localhost:5050" target="_blank" rel="noreferrer">
@@ -62,7 +64,8 @@ export function App() {
       </nav>
 
       <main>
-        {view === "health" && <HealthDashboard />}
+        {view === "health" && <HealthDashboard onOpenFxPanel={() => setView("fx")} />}
+        {view === "fx" && <FxServicePanel />}
         {view === "reconciliation" && <ReconciliationConsole />}
         {view === "sales" && <SalesExplorer />}
         {view === "batches" && <BatchesAndBalances />}

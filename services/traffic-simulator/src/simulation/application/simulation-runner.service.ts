@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { DomainError } from "../domain/domain-errors";
 import {
+  SimAcceptedSale,
   SimOutcomeCounters,
   SimRun,
   WorkloadConfig,
@@ -18,7 +19,11 @@ import {
   SimulationPreset,
   YamlPresetLoader,
 } from "../infrastructure/presets/yaml-preset-loader";
+import { FaultLeaseCoordinator } from "./fault-lease.coordinator";
 import { MerchantSetupService } from "./merchant-setup.service";
+
+const SALE_FLUSH_BATCH_SIZE = 50;
+const SALE_FLUSH_INTERVAL_MS = 200;
 
 export interface RunTelemetrySnapshot {
   run_id: string;
@@ -42,8 +47,11 @@ export interface StartRunInput {
 
 interface ActiveRun {
   controller: AbortController;
+  stopRequested: boolean;
   counters: SimOutcomeCounters;
   latenciesMs: number[];
+  pendingSales: SimAcceptedSale[];
+  lastFlushAtMs: number;
   startedAtMs: number;
   completion: Promise<void>;
 }
@@ -95,6 +103,7 @@ export class SimulationRunnerService {
     private readonly settlementApi: SettlementApiPort,
     private readonly fxApi?: FxApiPort,
     private readonly presetLoader?: YamlPresetLoader,
+    private readonly faultCoordinator: FaultLeaseCoordinator = new FaultLeaseCoordinator(),
   ) {}
 
   async startRun(input: StartRunInput): Promise<SimRun> {
@@ -139,13 +148,20 @@ export class SimulationRunnerService {
       );
     }
 
+    const runId = randomUUID();
+    const counters = emptyCounters();
+    const startedAtMs = Date.now();
+
     const merchantIds = await this.merchantSetup.ensureMerchantIds(seed, merchantCount);
+    let hasFaultLease = false;
     if (preset && this.fxApi) {
       if (preset.fx_flush_cache) {
         await this.fxApi.flushCache();
       }
       if (preset.fx_faults) {
-        await this.fxApi.configureFaults(preset.fx_faults);
+        const merged = this.faultCoordinator.acquire(runId, preset.fx_faults);
+        await this.fxApi.configureFaults(merged);
+        hasFaultLease = Boolean(preset.restore_fx_faults_on_finish);
       }
     }
 
@@ -165,9 +181,6 @@ export class SimulationRunnerService {
       ticketSigma: preset?.ticket_sigma ?? 0.6,
     };
 
-    const runId = randomUUID();
-    const counters = emptyCounters();
-    const startedAtMs = Date.now();
     const run: SimRun = {
       run_id: runId,
       preset: preset?.name ?? null,
@@ -180,24 +193,25 @@ export class SimulationRunnerService {
     this.repository.createRun(run);
 
     const controller = new AbortController();
-    const latenciesMs: number[] = [];
-    const restoreFxFaults = Boolean(preset?.restore_fx_faults_on_finish && this.fxApi);
-    const completion = this.executeWorkload(
+    const activeRun: ActiveRun = {
+      controller,
+      stopRequested: false,
+      counters,
+      latenciesMs: [],
+      pendingSales: [],
+      lastFlushAtMs: startedAtMs,
+      startedAtMs,
+      completion: Promise.resolve(),
+    };
+    this.activeRuns.set(runId, activeRun);
+
+    activeRun.completion = this.executeWorkload(
       runId,
       config,
       merchantIds,
-      counters,
-      latenciesMs,
-      restoreFxFaults,
-      controller.signal,
+      activeRun,
+      hasFaultLease,
     );
-    this.activeRuns.set(runId, {
-      controller,
-      counters,
-      latenciesMs,
-      startedAtMs,
-      completion,
-    });
 
     return run;
   }
@@ -247,7 +261,9 @@ export class SimulationRunnerService {
 
     const active = this.activeRuns.get(runId);
     if (active) {
+      active.stopRequested = true;
       active.controller.abort();
+      this.flushPendingSales(active);
       const stoppedAt = new Date().toISOString();
       this.repository.updateRunStatus(runId, "STOPPED", stoppedAt, active.counters);
       this.activeRuns.delete(runId);
@@ -283,21 +299,30 @@ export class SimulationRunnerService {
     }
   }
 
+  private flushPendingSales(active: ActiveRun): void {
+    if (active.pendingSales.length === 0) {
+      return;
+    }
+    const batch = active.pendingSales.splice(0, active.pendingSales.length);
+    this.repository.recordAcceptedSalesBatch(batch);
+    active.lastFlushAtMs = Date.now();
+  }
+
   private async executeWorkload(
     runId: string,
     config: WorkloadConfig,
     merchantIds: readonly string[],
-    counters: SimOutcomeCounters,
-    latenciesMs: number[],
-    restoreFxFaults: boolean,
-    signal: AbortSignal,
+    active: ActiveRun,
+    releaseFaultLeaseOnFinish: boolean,
   ): Promise<void> {
+    const { counters, latenciesMs, controller } = active;
+    const signal = controller.signal;
     const plan = generateWorkloadPlan(config, merchantIds);
     const intervalMs = Math.max(0, Math.floor(1000 / Math.max(1, config.tps)));
 
     try {
       for (const req of plan) {
-        if (signal.aborted) {
+        if (signal.aborted || active.stopRequested) {
           break;
         }
         const reqStart = performance.now();
@@ -310,7 +335,7 @@ export class SimulationRunnerService {
           counters.total_sent++;
           if (outcome.status === 201 && outcome.sale) {
             counters.count_201++;
-            this.repository.recordAcceptedSale({
+            active.pendingSales.push({
               run_id: runId,
               sale_id: outcome.sale.sale_id,
               merchant_id: outcome.sale.merchant_id,
@@ -323,6 +348,12 @@ export class SimulationRunnerService {
               net_merchant_minor: outcome.sale.net_merchant_minor,
               accepted_at: outcome.sale.created_at,
             });
+            if (
+              active.pendingSales.length >= SALE_FLUSH_BATCH_SIZE ||
+              Date.now() - active.lastFlushAtMs >= SALE_FLUSH_INTERVAL_MS
+            ) {
+              this.flushPendingSales(active);
+            }
           } else if (outcome.status === 200) {
             counters.count_200++;
           } else if (outcome.status === 409) {
@@ -335,19 +366,20 @@ export class SimulationRunnerService {
             counters.count_other_error++;
           }
         } catch {
-          if (signal.aborted) {
+          if (signal.aborted || active.stopRequested) {
             break;
           }
           counters.total_sent++;
           counters.count_other_error++;
         }
 
-        if (intervalMs > 0 && !signal.aborted) {
+        if (intervalMs > 0 && !signal.aborted && !active.stopRequested) {
           await sleep(intervalMs, signal);
         }
       }
 
-      if (!signal.aborted) {
+      this.flushPendingSales(active);
+      if (!signal.aborted && !active.stopRequested) {
         this.repository.updateRunStatus(
           runId,
           "COMPLETED",
@@ -356,7 +388,8 @@ export class SimulationRunnerService {
         );
       }
     } catch {
-      if (!signal.aborted) {
+      this.flushPendingSales(active);
+      if (!signal.aborted && !active.stopRequested) {
         this.repository.updateRunStatus(
           runId,
           "FAILED",
@@ -365,15 +398,15 @@ export class SimulationRunnerService {
         );
       }
     } finally {
-      if (restoreFxFaults && this.fxApi) {
-        try {
-          await this.fxApi.configureFaults({
-            outage_enabled: false,
-            latency_ms: 0,
-            primary_failover: false,
-          });
-        } catch {
-          // Best-effort fault reset when run finishes.
+      this.flushPendingSales(active);
+      if (releaseFaultLeaseOnFinish && this.fxApi) {
+        const { hadLease, nextConfig } = this.faultCoordinator.release(runId);
+        if (hadLease) {
+          try {
+            await this.fxApi.configureFaults(nextConfig);
+          } catch {
+            // Best-effort fault coordination release when run finishes.
+          }
         }
       }
       this.activeRuns.delete(runId);

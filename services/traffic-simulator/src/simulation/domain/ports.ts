@@ -18,6 +18,7 @@ export interface SimRepositoryPort {
     counters: SimOutcomeCounters,
   ): void;
   recordAcceptedSale(sale: SimAcceptedSale): void;
+  recordAcceptedSalesBatch(sales: readonly SimAcceptedSale[]): void;
   getRun(runId: string): SimRun | null;
   listRuns(): SimRun[];
   getCurrencyTotalsForRun(runId: string): CurrencyExpectedTotal[];

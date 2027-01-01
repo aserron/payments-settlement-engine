@@ -47,32 +47,34 @@ describe("SqliteSimRepository", () => {
         },
       });
 
-      repo.recordAcceptedSale({
-        run_id: runId,
-        sale_id: "s1",
-        merchant_id: "mrc_1",
-        transaction_id: "tx_1",
-        presentment_currency: "USD",
-        presentment_amount_minor: 1000,
-        settlement_currency: "USD",
-        settlement_gross_minor: 1000,
-        fee_minor: 20,
-        net_merchant_minor: 980,
-        accepted_at: "2027-01-01T12:00:01Z",
-      });
-      repo.recordAcceptedSale({
-        run_id: runId,
-        sale_id: "s2",
-        merchant_id: "mrc_2",
-        transaction_id: "tx_2",
-        presentment_currency: "EUR",
-        presentment_amount_minor: 2000,
-        settlement_currency: "USD",
-        settlement_gross_minor: 2160,
-        fee_minor: 50,
-        net_merchant_minor: 2110,
-        accepted_at: "2027-01-01T12:00:02Z",
-      });
+      repo.recordAcceptedSalesBatch([
+        {
+          run_id: runId,
+          sale_id: "s1",
+          merchant_id: "mrc_1",
+          transaction_id: "tx_1",
+          presentment_currency: "USD",
+          presentment_amount_minor: 1000,
+          settlement_currency: "USD",
+          settlement_gross_minor: 1000,
+          fee_minor: 20,
+          net_merchant_minor: 980,
+          accepted_at: "2027-01-01T12:00:01Z",
+        },
+        {
+          run_id: runId,
+          sale_id: "s2",
+          merchant_id: "mrc_2",
+          transaction_id: "tx_2",
+          presentment_currency: "EUR",
+          presentment_amount_minor: 2000,
+          settlement_currency: "USD",
+          settlement_gross_minor: 2160,
+          fee_minor: 50,
+          net_merchant_minor: 2110,
+          accepted_at: "2027-01-01T12:00:02Z",
+        },
+      ]);
 
       const totals = repo.getCurrencyTotalsForRun(runId);
       expect(totals).toEqual([

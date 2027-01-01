@@ -168,17 +168,19 @@ export class MerchantApplicationService implements MerchantUseCases {
   }
 
   updateRules(id: string, input: UpdateMerchantRulesInput): Merchant {
-    const existing = this.getMerchant(id);
-    const updated = applyRuleUpdate(existing, input, this.clock.now());
-    return this.repository.updateRules(updated);
+    return this.repository.updateRulesAtomic(id, (existing) =>
+      applyRuleUpdate(existing, input, this.clock.now()),
+    );
   }
 
   updateStatus(id: string, input: UpdateMerchantStatusInput): Merchant {
-    const existing = this.getMerchant(id);
     const nextStatus = validateMerchantStatus(input.status);
     const reason = validateReason(input.reason);
-    const updated = applyStatusTransition(existing, nextStatus, this.clock.now());
-    return this.repository.updateStatus(updated, existing.status, reason);
+    return this.repository.updateStatusAtomic(id, (existing) => ({
+      updated: applyStatusTransition(existing, nextStatus, this.clock.now()),
+      previousStatus: existing.status,
+      reason,
+    }));
   }
 
   isHealthy(): boolean {

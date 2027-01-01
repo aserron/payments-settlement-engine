@@ -60,6 +60,14 @@ func buildPrimaryProvider() (domain.RateProvider, error) {
 	}
 }
 
+func buildFaultController(rdb *redis.Client) domain.FaultController {
+	mode := strings.ToLower(strings.TrimSpace(envOrDefault("FX_FAULT_STORE", "redis")))
+	if mode == "memory" {
+		return faults.NewMemoryFaultController()
+	}
+	return faults.NewRedisFaultController(rdb)
+}
+
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	port := envOrDefault("PORT", "8082")
@@ -81,7 +89,7 @@ func main() {
 
 	clock := systemClock{}
 	store := cache.NewRedisStore(rdb, clock)
-	faultCtrl := faults.NewMemoryFaultController()
+	faultCtrl := buildFaultController(rdb)
 	svc := application.NewQuotingService(
 		primaryProvider,
 		fallbackProvider,

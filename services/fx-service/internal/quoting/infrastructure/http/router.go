@@ -34,6 +34,7 @@ func NewRouter(service *application.QuotingService, logger *slog.Logger, clock d
 	r.Get("/v1/fx/quote", s.handleGetQuote)
 	r.Get("/v1/fx/quotes/{quote_id}", s.handleGetQuoteSnapshot)
 	r.Get("/v1/fx/rates", s.handleListRates)
+	r.Get("/v1/fx/stats", s.handleGetStats)
 	r.Delete("/v1/fx/admin/cache", s.handleFlushCache)
 	r.Put("/v1/fx/admin/faults", s.handleConfigureFaults)
 
@@ -96,6 +97,15 @@ func (s *Server) handleListRates(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, rates)
+}
+
+func (s *Server) handleGetStats(w http.ResponseWriter, r *http.Request) {
+	stats, err := s.service.GetStats(r.Context())
+	if err != nil {
+		s.writeDomainError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, stats)
 }
 
 func (s *Server) handleFlushCache(w http.ResponseWriter, r *http.Request) {

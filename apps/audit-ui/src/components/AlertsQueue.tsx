@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { AlertItem, fetchAlerts, updateAlert } from "../api/client";
+import { AlertItem, evaluateAlerts, fetchAlerts, updateAlert } from "../api/client";
 
 export function AlertsQueue() {
   const [alerts, setAlerts] = useState<AlertItem[]>([]);
@@ -38,13 +38,30 @@ export function AlertsQueue() {
     }
   };
 
+  const handleEvaluate = async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      await evaluateAlerts();
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to evaluate operational alerts.");
+      setLoading(false);
+    }
+  };
+
   return (
     <section className="panel">
       <div className="panel-header">
         <h2>Stuck-State Alerts Queue</h2>
-        <button type="button" className="btn btn-sm" onClick={() => void load()} disabled={loading}>
-          Refresh Alerts
-        </button>
+        <div className="topbar-actions">
+          <button type="button" className="btn btn-sm" onClick={() => void handleEvaluate()} disabled={loading}>
+            Evaluate Rules
+          </button>
+          <button type="button" className="btn btn-sm" onClick={() => void load()} disabled={loading}>
+            Refresh Alerts
+          </button>
+        </div>
       </div>
 
       <div className="filter-bar">

@@ -141,6 +141,13 @@ def list_alerts(
     return AlertListDto(items=[AlertDto.from_domain(a) for a in alerts])
 
 
+@router.post("/v1/audit/alerts/evaluate", response_model=AlertListDto)
+def evaluate_alerts(request: Request) -> AlertListDto:
+    svc: AlertService = request.app.state.alert_service
+    alerts = svc.evaluate_alerts()
+    return AlertListDto(items=[AlertDto.from_domain(a) for a in alerts])
+
+
 @router.patch("/v1/audit/alerts/{alert_id}", response_model=AlertDto)
 def update_alert(
     request: Request,

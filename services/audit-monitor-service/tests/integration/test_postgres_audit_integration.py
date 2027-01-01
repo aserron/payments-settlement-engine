@@ -279,5 +279,83 @@ def test_audit_app_readonly_isolation_and_full_reconciliation() -> None:
                 assert fail_res.status_code == 201
                 assert fail_res.json()["passed"] is False
                 assert fail_res.json()["fx_quote_expiry_compliance"]["passed"] is False
+
+            # PSE-022: Verify REPEATABLE READ snapshot isolates concurrent writer commits.
+            with repo.open_snapshot() as snap:
+                sales_before = snap.list_sales()
+                assert len(sales_before) == 1
+
+                sale2_id = uuid4()
+                j_sale2 = uuid4()
+                with psycopg.connect(settlement_dsn, autocommit=True) as writer_conn:
+                    writer_conn.execute(
+                        """
+                        INSERT INTO settlement.sales
+                          (id, merchant_id, transaction_id, payload_hash,
+                           presentment_amount_minor, presentment_currency, settlement_currency,
+                           settlement_gross_minor, fee_minor, net_merchant_minor,
+                           fx_quote_id, locked_rate, created_at)
+                        VALUES (%s, 'mrc_pg', 'tx_pg_2', %s, 500, 'USD', 'USD',
+                                500, 10, 490, NULL, '1.00000000', %s)
+                        """,
+                        (sale2_id, "b" * 64, now),
+                    )
+                    writer_conn.execute(
+                        "INSERT INTO settlement.ledger_journals "
+                        "(id, journal_type, reference_id, created_at) "
+                        "VALUES (%s, 'SALE_INGESTION', %s, %s)",
+                        (j_sale2, str(sale2_id), now),
+                    )
+                    writer_conn.execute(
+                        "INSERT INTO settlement.ledger_entries "
+                        "(id, journal_id, account, currency, direction, "
+                        "amount_minor, reference_id, created_at) "
+                        "VALUES (%s, %s, 'CLEARING_RECEIVABLE', 'USD', 'DEBIT', 500, %s, %s)",
+                        (uuid4(), j_sale2, str(sale2_id), now),
+                    )
+
+                # Same snapshot must NOT observe the concurrent post-begin entries.
+                entries_in_snap = snap.list_ledger_entries()
+                assert all(e.journal_id != j_sale2 for e in entries_in_snap)
+
+            # PSE-023: Verify atomic alert evaluation lock + terminal RESOLVED CAS guard.
+            alert_svc = AlertService(
+                reader=monitoring_repo,
+                alert_repo=monitoring_repo,
+                merchant_client=merchant_client,
+                clock=clock,
+                cutoff_interval_seconds=1,
+                overdue_locked_seconds=1,
+            )
+            # Insert an overdue unbatched sale (created 60s ago) and evaluate alerts.
+            stale_sale_id = uuid4()
+            with psycopg.connect(settlement_dsn, autocommit=True) as writer_conn:
+                writer_conn.execute(
+                    """
+                    INSERT INTO settlement.sales
+                      (id, merchant_id, transaction_id, payload_hash,
+                       presentment_amount_minor, presentment_currency, settlement_currency,
+                       settlement_gross_minor, fee_minor, net_merchant_minor,
+                       fx_quote_id, locked_rate, created_at)
+                    VALUES (%s, 'mrc_stale', 'tx_stale_1', %s, 1000, 'USD', 'USD',
+                            1000, 0, 1000, NULL, '1.00000000', %s)
+                    """,
+                    (stale_sale_id, "c" * 64, datetime.now(UTC) - timedelta(seconds=120)),
+                )
+            evaluated = alert_svc.evaluate_alerts()
+            assert len(evaluated) >= 1
+            target_alert = evaluated[0]
+
+            from audit_monitor.monitoring.domain.models import AlertStatus
+            from audit_monitor.shared.domain.errors import DomainError
+
+            resolved = alert_svc.update_alert(
+                alert_id=target_alert.id, status=AlertStatus.RESOLVED
+            )
+            assert resolved.status == AlertStatus.RESOLVED
+            with pytest.raises(DomainError) as exc_info:
+                alert_svc.update_alert(alert_id=target_alert.id, status=AlertStatus.OPEN)
+            assert exc_info.value.status == 422
+            assert exc_info.value.code == "INVALID_ALERT_TRANSITION"
         finally:
             db.close()

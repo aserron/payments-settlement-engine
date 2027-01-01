@@ -101,28 +101,44 @@ export class SqliteSimRepository implements SimRepositoryPort {
   }
 
   recordAcceptedSale(sale: SimAcceptedSale): void {
-    this.sqlite.db
-      .prepare(
-        `INSERT OR IGNORE INTO sim_accepted_sales (
-          run_id, sale_id, merchant_id, transaction_id,
-          presentment_currency, presentment_amount_minor,
-          settlement_currency, settlement_gross_minor,
-          fee_minor, net_merchant_minor, accepted_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      )
-      .run(
-        sale.run_id,
-        sale.sale_id,
-        sale.merchant_id,
-        sale.transaction_id,
-        sale.presentment_currency,
-        sale.presentment_amount_minor,
-        sale.settlement_currency,
-        sale.settlement_gross_minor,
-        sale.fee_minor,
-        sale.net_merchant_minor,
-        sale.accepted_at,
-      );
+    this.recordAcceptedSalesBatch([sale]);
+  }
+
+  recordAcceptedSalesBatch(sales: readonly SimAcceptedSale[]): void {
+    if (sales.length === 0) {
+      return;
+    }
+    const db = this.sqlite.db;
+    const stmt = db.prepare(
+      `INSERT OR IGNORE INTO sim_accepted_sales (
+        run_id, sale_id, merchant_id, transaction_id,
+        presentment_currency, presentment_amount_minor,
+        settlement_currency, settlement_gross_minor,
+        fee_minor, net_merchant_minor, accepted_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    db.exec("BEGIN IMMEDIATE;");
+    try {
+      for (const sale of sales) {
+        stmt.run(
+          sale.run_id,
+          sale.sale_id,
+          sale.merchant_id,
+          sale.transaction_id,
+          sale.presentment_currency,
+          sale.presentment_amount_minor,
+          sale.settlement_currency,
+          sale.settlement_gross_minor,
+          sale.fee_minor,
+          sale.net_merchant_minor,
+          sale.accepted_at,
+        );
+      }
+      db.exec("COMMIT;");
+    } catch (err) {
+      db.exec("ROLLBACK;");
+      throw err;
+    }
   }
 
   getRun(runId: string): SimRun | null {

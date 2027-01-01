@@ -83,6 +83,26 @@ class InMemoryMerchantRepository implements MerchantRepositoryPort {
     return { ...merchant };
   }
 
+  updateRulesAtomic(id: string, transform: (current: Merchant) => Merchant): Merchant {
+    const existing = this.findById(id);
+    if (!existing) {
+      throw new MerchantNotFoundError(id);
+    }
+    return this.updateRules(transform(existing));
+  }
+
+  updateStatusAtomic(
+    id: string,
+    transform: (current: Merchant) => { updated: Merchant; previousStatus: MerchantStatus; reason?: string },
+  ): Merchant {
+    const existing = this.findById(id);
+    if (!existing) {
+      throw new MerchantNotFoundError(id);
+    }
+    const { updated, previousStatus, reason } = transform(existing);
+    return this.updateStatus(updated, previousStatus, reason);
+  }
+
   ping(): boolean {
     return true;
   }

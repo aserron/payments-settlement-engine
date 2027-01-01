@@ -1,4 +1,8 @@
-import { MerchantAlreadyExistsError } from "../../domain/domain-errors";
+import {
+  MerchantAlreadyExistsError,
+  MerchantNotFoundError,
+  MerchantVersionConflictError,
+} from "../../domain/domain-errors";
 import { Merchant } from "../../domain/merchant.entity";
 import {
   ListMerchantsFilter,
@@ -128,36 +132,69 @@ export class SqliteMerchantRepository implements MerchantRepositoryPort {
     return rows.map(mapRow);
   }
 
-  updateRules(merchant: Merchant): Merchant {
-    this.sqlite.db
-      .prepare(
-        `UPDATE merchants
-         SET fee_bps = ?, fixed_fee_minor = ?, min_payout_minor = ?, updated_at = ?
-         WHERE id = ?`,
-      )
-      .run(
-        merchant.fee_bps,
-        merchant.fixed_fee_minor,
-        merchant.min_payout_minor,
-        merchant.updated_at,
-        merchant.id,
-      );
-    return merchant;
+  updateRules(merchant: Merchant, expectedVersion?: number): Merchant {
+    const db = this.sqlite.db;
+    db.exec("BEGIN IMMEDIATE;");
+    try {
+      const current = db
+        .prepare("SELECT version FROM merchants WHERE id = ?")
+        .get(merchant.id) as { version: number } | undefined;
+      if (!current) {
+        throw new MerchantNotFoundError(merchant.id);
+      }
+      const targetVersion = expectedVersion ?? current.version;
+      const res = db
+        .prepare(
+          `UPDATE merchants
+           SET fee_bps = ?, fixed_fee_minor = ?, min_payout_minor = ?, updated_at = ?,
+               version = version + 1
+           WHERE id = ? AND version = ?`,
+        )
+        .run(
+          merchant.fee_bps,
+          merchant.fixed_fee_minor,
+          merchant.min_payout_minor,
+          merchant.updated_at,
+          merchant.id,
+          targetVersion,
+        );
+      if (Number(res.changes) === 0) {
+        throw new MerchantVersionConflictError(merchant.id);
+      }
+      db.exec("COMMIT;");
+      return merchant;
+    } catch (err) {
+      db.exec("ROLLBACK;");
+      throw err;
+    }
   }
 
   updateStatus(
     merchant: Merchant,
     previousStatus: MerchantStatus,
     reason?: string,
+    expectedVersion?: number,
   ): Merchant {
     const db = this.sqlite.db;
     db.exec("BEGIN IMMEDIATE;");
     try {
-      db.prepare(
-        `UPDATE merchants
-         SET status = ?, updated_at = ?
-         WHERE id = ?`,
-      ).run(merchant.status, merchant.updated_at, merchant.id);
+      const current = db
+        .prepare("SELECT version FROM merchants WHERE id = ?")
+        .get(merchant.id) as { version: number } | undefined;
+      if (!current) {
+        throw new MerchantNotFoundError(merchant.id);
+      }
+      const targetVersion = expectedVersion ?? current.version;
+      const res = db
+        .prepare(
+          `UPDATE merchants
+           SET status = ?, updated_at = ?, version = version + 1
+           WHERE id = ? AND version = ?`,
+        )
+        .run(merchant.status, merchant.updated_at, merchant.id, targetVersion);
+      if (Number(res.changes) === 0) {
+        throw new MerchantVersionConflictError(merchant.id);
+      }
 
       db.prepare(
         `INSERT INTO merchant_status_history
@@ -173,6 +210,92 @@ export class SqliteMerchantRepository implements MerchantRepositoryPort {
 
       db.exec("COMMIT;");
       return merchant;
+    } catch (err) {
+      db.exec("ROLLBACK;");
+      throw err;
+    }
+  }
+
+  updateRulesAtomic(id: string, transform: (current: Merchant) => Merchant): Merchant {
+    const db = this.sqlite.db;
+    db.exec("BEGIN IMMEDIATE;");
+    try {
+      const row = db
+        .prepare(
+          `SELECT id, name, settlement_currency, fee_bps, fixed_fee_minor,
+                  min_payout_minor, status, created_at, updated_at, version
+           FROM merchants
+           WHERE id = ?`,
+        )
+        .get(id) as (MerchantRow & { version: number }) | undefined;
+      if (!row) {
+        throw new MerchantNotFoundError(id);
+      }
+      const updated = transform(mapRow(row));
+      const res = db
+        .prepare(
+          `UPDATE merchants
+           SET fee_bps = ?, fixed_fee_minor = ?, min_payout_minor = ?, updated_at = ?,
+               version = version + 1
+           WHERE id = ? AND version = ?`,
+        )
+        .run(
+          updated.fee_bps,
+          updated.fixed_fee_minor,
+          updated.min_payout_minor,
+          updated.updated_at,
+          id,
+          row.version,
+        );
+      if (Number(res.changes) === 0) {
+        throw new MerchantVersionConflictError(id);
+      }
+      db.exec("COMMIT;");
+      return updated;
+    } catch (err) {
+      db.exec("ROLLBACK;");
+      throw err;
+    }
+  }
+
+  updateStatusAtomic(
+    id: string,
+    transform: (current: Merchant) => { updated: Merchant; previousStatus: MerchantStatus; reason?: string },
+  ): Merchant {
+    const db = this.sqlite.db;
+    db.exec("BEGIN IMMEDIATE;");
+    try {
+      const row = db
+        .prepare(
+          `SELECT id, name, settlement_currency, fee_bps, fixed_fee_minor,
+                  min_payout_minor, status, created_at, updated_at, version
+           FROM merchants
+           WHERE id = ?`,
+        )
+        .get(id) as (MerchantRow & { version: number }) | undefined;
+      if (!row) {
+        throw new MerchantNotFoundError(id);
+      }
+      const { updated, previousStatus, reason } = transform(mapRow(row));
+      const res = db
+        .prepare(
+          `UPDATE merchants
+           SET status = ?, updated_at = ?, version = version + 1
+           WHERE id = ? AND version = ?`,
+        )
+        .run(updated.status, updated.updated_at, id, row.version);
+      if (Number(res.changes) === 0) {
+        throw new MerchantVersionConflictError(id);
+      }
+
+      db.prepare(
+        `INSERT INTO merchant_status_history
+           (merchant_id, previous_status, new_status, reason, changed_at)
+         VALUES (?, ?, ?, ?, ?)`,
+      ).run(id, previousStatus, updated.status, reason ?? null, updated.updated_at);
+
+      db.exec("COMMIT;");
+      return updated;
     } catch (err) {
       db.exec("ROLLBACK;");
       throw err;

@@ -1,14 +1,20 @@
 """PostgreSQL adapters for sale tracing, alerts persistence, and telemetry metrics."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
+
+import psycopg
 
 from audit_monitor.monitoring.domain.models import (
     Alert,
     AlertCandidate,
     AlertSeverity,
     AlertStatus,
+    AlertTransitionOutcome,
+    AlertTransitionResult,
     CurrencyVolume,
     TimeseriesPoint,
 )
@@ -24,11 +30,110 @@ def _iso_utc(dt: datetime | None) -> str | None:
     return aware.isoformat().replace("+00:00", "Z")
 
 
+class _PostgresMonitoringSnapshot:
+    """Executes stuck-state read queries inside a REPEATABLE READ READ ONLY snapshot."""
+
+    def __init__(self, cur: psycopg.Cursor[Any]) -> None:
+        self._cur = cur
+
+    def list_unbatched_sales(self) -> list[SaleSnapshot]:
+        self._cur.execute(
+            """
+            SELECT s.id, s.merchant_id, s.presentment_currency, s.settlement_currency,
+                   s.settlement_gross_minor, s.fee_minor, s.net_merchant_minor,
+                   s.fx_quote_id, s.locked_rate, s.created_at
+            FROM settlement.sales s
+            WHERE NOT EXISTS (
+                SELECT 1
+                FROM settlement.settlement_batch_items sbi
+                WHERE sbi.sale_id = s.id AND sbi.is_active = TRUE
+            )
+            ORDER BY s.created_at ASC, s.id ASC
+            """
+        )
+        return [
+            SaleSnapshot(
+                id=row[0],
+                merchant_id=str(row[1]),
+                presentment_currency=str(row[2]).strip(),
+                settlement_currency=str(row[3]).strip(),
+                settlement_gross_minor=int(row[4]),
+                fee_minor=int(row[5]),
+                net_merchant_minor=int(row[6]),
+                fx_quote_id=str(row[7]) if row[7] is not None else None,
+                locked_rate=str(row[8]),
+                created_at=row[9],
+            )
+            for row in self._cur.fetchall()
+        ]
+
+    def list_locked_batches(self) -> list[BatchSnapshot]:
+        self._cur.execute(
+            """
+            SELECT id, merchant_id, currency, item_count, total_net_minor,
+                   status, failure_reason, cutoff_at, created_at, updated_at
+            FROM settlement.settlement_batches
+            WHERE status = 'LOCKED'
+            ORDER BY created_at ASC, id ASC
+            """
+        )
+        return [
+            BatchSnapshot(
+                id=row[0],
+                merchant_id=str(row[1]),
+                currency=str(row[2]).strip(),
+                item_count=int(row[3]),
+                total_net_minor=int(row[4]),
+                status=str(row[5]),
+                failure_reason=str(row[6]) if row[6] is not None else None,
+                cutoff_at=row[7],
+                created_at=row[8],
+                updated_at=row[9],
+            )
+            for row in self._cur.fetchall()
+        ]
+
+
 class PostgresMonitoringRepository:
     """Implements MonitoringReadPort (SELECT-only on settlement.*) and AlertRepositoryPort."""
 
+    _ALERT_SYNC_LOCK_KEY = "audit_alert_sync"
+
     def __init__(self, database: Database) -> None:
         self._database = database
+
+    @contextmanager
+    def open_monitoring_snapshot(self) -> Iterator[_PostgresMonitoringSnapshot]:
+        with self._database.pool.connection() as conn:
+            with conn.cursor() as cur:
+                cur.execute("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
+                try:
+                    yield _PostgresMonitoringSnapshot(cur)
+                finally:
+                    conn.rollback()
+
+    @contextmanager
+    def try_with_sync_lock(self) -> Iterator[bool]:
+        with self._database.pool.connection() as conn:
+            acquired = False
+            try:
+                with conn.cursor() as cur:
+                    cur.execute(
+                        "SELECT pg_try_advisory_lock(hashtextextended(%s, 0))",
+                        (self._ALERT_SYNC_LOCK_KEY,),
+                    )
+                    row = cur.fetchone()
+                    acquired = bool(row[0]) if row is not None else False
+                conn.commit()
+                yield acquired
+            finally:
+                if acquired:
+                    with conn.cursor() as cur:
+                        cur.execute(
+                            "SELECT pg_advisory_unlock(hashtextextended(%s, 0))",
+                            (self._ALERT_SYNC_LOCK_KEY,),
+                        )
+                    conn.commit()
 
     def find_sale_with_status(self, sale_id: UUID) -> dict[str, Any] | None:
         with self._database.pool.connection() as conn, conn.cursor() as cur:
@@ -149,63 +254,12 @@ class PostgresMonitoringRepository:
             ]
 
     def list_unbatched_sales(self) -> list[SaleSnapshot]:
-        with self._database.pool.connection() as conn, conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT s.id, s.merchant_id, s.presentment_currency, s.settlement_currency,
-                       s.settlement_gross_minor, s.fee_minor, s.net_merchant_minor,
-                       s.fx_quote_id, s.locked_rate, s.created_at
-                FROM settlement.sales s
-                WHERE NOT EXISTS (
-                    SELECT 1
-                    FROM settlement.settlement_batch_items sbi
-                    WHERE sbi.sale_id = s.id AND sbi.is_active = TRUE
-                )
-                ORDER BY s.created_at ASC, s.id ASC
-                """
-            )
-            return [
-                SaleSnapshot(
-                    id=row[0],
-                    merchant_id=str(row[1]),
-                    presentment_currency=str(row[2]).strip(),
-                    settlement_currency=str(row[3]).strip(),
-                    settlement_gross_minor=int(row[4]),
-                    fee_minor=int(row[5]),
-                    net_merchant_minor=int(row[6]),
-                    fx_quote_id=str(row[7]) if row[7] is not None else None,
-                    locked_rate=str(row[8]),
-                    created_at=row[9],
-                )
-                for row in cur.fetchall()
-            ]
+        with self.open_monitoring_snapshot() as snap:
+            return snap.list_unbatched_sales()
 
     def list_locked_batches(self) -> list[BatchSnapshot]:
-        with self._database.pool.connection() as conn, conn.cursor() as cur:
-            cur.execute(
-                """
-                SELECT id, merchant_id, currency, item_count, total_net_minor,
-                       status, failure_reason, cutoff_at, created_at, updated_at
-                FROM settlement.settlement_batches
-                WHERE status = 'LOCKED'
-                ORDER BY created_at ASC, id ASC
-                """
-            )
-            return [
-                BatchSnapshot(
-                    id=row[0],
-                    merchant_id=str(row[1]),
-                    currency=str(row[2]).strip(),
-                    item_count=int(row[3]),
-                    total_net_minor=int(row[4]),
-                    status=str(row[5]),
-                    failure_reason=str(row[6]) if row[6] is not None else None,
-                    cutoff_at=row[7],
-                    created_at=row[8],
-                    updated_at=row[9],
-                )
-                for row in cur.fetchall()
-            ]
+        with self.open_monitoring_snapshot() as snap:
+            return snap.list_locked_batches()
 
     def sync_alerts(self, candidates: list[AlertCandidate], now: datetime) -> None:
         active_keys = [c.dedup_key for c in candidates]
@@ -299,14 +353,14 @@ class PostgresMonitoringRepository:
             row = cur.fetchone()
             return self._map_alert(row) if row is not None else None
 
-    def update_alert(
+    def transition_alert(
         self,
         *,
         alert_id: UUID,
         status: AlertStatus,
         note: str | None,
         updated_at: datetime,
-    ) -> Alert | None:
+    ) -> AlertTransitionResult:
         with self._database.pool.connection() as conn:
             with conn.cursor() as cur:
                 cur.execute(
@@ -316,14 +370,36 @@ class PostgresMonitoringRepository:
                         note = COALESCE(%s, note),
                         updated_at = %s
                     WHERE id = %s
+                      AND (status <> 'RESOLVED' OR %s = 'RESOLVED')
                     RETURNING id, dedup_key, code, severity, status, message,
                               entity_id, note, created_at, updated_at
                     """,
-                    (status.value, note, updated_at, alert_id),
+                    (status.value, note, updated_at, alert_id, status.value),
                 )
                 row = cur.fetchone()
+                if row is not None:
+                    conn.commit()
+                    return AlertTransitionResult(
+                        outcome=AlertTransitionOutcome.UPDATED,
+                        alert=self._map_alert(row),
+                    )
+                cur.execute(
+                    """
+                    SELECT id, dedup_key, code, severity, status, message,
+                           entity_id, note, created_at, updated_at
+                    FROM audit.alerts
+                    WHERE id = %s
+                    """,
+                    (alert_id,),
+                )
+                existing_row = cur.fetchone()
             conn.commit()
-            return self._map_alert(row) if row is not None else None
+            if existing_row is None:
+                return AlertTransitionResult(outcome=AlertTransitionOutcome.NOT_FOUND)
+            return AlertTransitionResult(
+                outcome=AlertTransitionOutcome.ALREADY_RESOLVED,
+                alert=self._map_alert(existing_row),
+            )
 
     def get_total_sales(self) -> int:
         with self._database.pool.connection() as conn, conn.cursor() as cur:

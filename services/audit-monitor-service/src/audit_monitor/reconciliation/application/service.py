@@ -35,11 +35,12 @@ class ReconciliationService:
         self._clock = clock
 
     def run_reconciliation(self) -> ReconciliationReport:
-        """Evaluate all four invariants against current settlement state and persist report."""
-        sales = self._settlement_reader.list_sales()
-        entries = self._settlement_reader.list_ledger_entries()
-        batches = self._settlement_reader.list_batches()
-        batch_items = self._settlement_reader.list_batch_items()
+        """Evaluate all four invariants against an atomic REPEATABLE READ snapshot."""
+        with self._settlement_reader.open_snapshot() as snapshot:
+            sales = snapshot.list_sales()
+            entries = snapshot.list_ledger_entries()
+            batches = snapshot.list_batches()
+            batch_items = snapshot.list_batch_items()
 
         quote_ids = sorted(
             {

@@ -1,5 +1,6 @@
 """Outbound ports for sale trace, stuck-state detection, alerts, and telemetry."""
 
+from contextlib import AbstractContextManager
 from datetime import datetime
 from typing import Any, Protocol
 from uuid import UUID
@@ -9,11 +10,20 @@ from audit_monitor.monitoring.domain.models import (
     AlertCandidate,
     AlertSeverity,
     AlertStatus,
+    AlertTransitionResult,
     CurrencyVolume,
     MerchantRule,
     TimeseriesPoint,
 )
 from audit_monitor.reconciliation.domain.models import BatchSnapshot, SaleSnapshot
+
+
+class MonitoringSnapshotSession(Protocol):
+    """Consistent read-only snapshot of operational queues for stuck-state detection."""
+
+    def list_unbatched_sales(self) -> list[SaleSnapshot]: ...
+
+    def list_locked_batches(self) -> list[BatchSnapshot]: ...
 
 
 class MonitoringReadPort(Protocol):
@@ -23,9 +33,7 @@ class MonitoringReadPort(Protocol):
 
     def list_sale_batch_history(self, sale_id: UUID) -> list[dict[str, Any]]: ...
 
-    def list_unbatched_sales(self) -> list[SaleSnapshot]: ...
-
-    def list_locked_batches(self) -> list[BatchSnapshot]: ...
+    def open_monitoring_snapshot(self) -> AbstractContextManager[MonitoringSnapshotSession]: ...
 
     def get_total_sales(self) -> int: ...
 
@@ -39,6 +47,8 @@ class MonitoringReadPort(Protocol):
 
 
 class AlertRepositoryPort(Protocol):
+    def try_with_sync_lock(self) -> AbstractContextManager[bool]: ...
+
     def sync_alerts(self, candidates: list[AlertCandidate], now: datetime) -> None: ...
 
     def list_alerts(
@@ -52,14 +62,14 @@ class AlertRepositoryPort(Protocol):
 
     def get_alert(self, alert_id: UUID) -> Alert | None: ...
 
-    def update_alert(
+    def transition_alert(
         self,
         *,
         alert_id: UUID,
         status: AlertStatus,
         note: str | None,
         updated_at: datetime,
-    ) -> Alert | None: ...
+    ) -> AlertTransitionResult: ...
 
 
 class MerchantClientPort(Protocol):

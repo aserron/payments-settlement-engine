@@ -3,6 +3,7 @@ package provider
 import (
 	"context"
 	"fmt"
+	"sort"
 
 	"github.com/aserron/payments-settlement-engine/services/fx-service/internal/quoting/domain"
 )
@@ -77,6 +78,16 @@ func (p *MockRateProvider) Name() string {
 func (p *MockRateProvider) IsSupported(code string) bool {
 	_, ok := p.anchors[code]
 	return ok
+}
+
+// SupportedCurrencies returns the sorted ISO 4217 currency catalog configured for this mock provider.
+func (p *MockRateProvider) SupportedCurrencies() []string {
+	codes := make([]string, 0, len(p.anchors))
+	for code := range p.anchors {
+		codes = append(codes, code)
+	}
+	sort.Strings(codes)
+	return codes
 }
 
 func (p *MockRateProvider) FetchRate(_ context.Context, from, to string) (domain.FixedDecimal, error) {

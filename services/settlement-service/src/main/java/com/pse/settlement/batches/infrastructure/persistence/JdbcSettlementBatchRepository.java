@@ -137,6 +137,62 @@ public class JdbcSettlementBatchRepository implements SettlementBatchRepositoryP
     }
 
     @Override
+    public boolean claimForPayout(UUID batchId, UUID claimToken, Instant claimedAt, Instant staleBefore) {
+        int rows = jdbcTemplate.update(
+                """
+                UPDATE settlement.settlement_batches
+                SET payout_claim_token = ?, payout_claimed_at = ?, updated_at = ?
+                WHERE id = ?
+                  AND status = 'LOCKED'
+                  AND (payout_claim_token IS NULL OR payout_claimed_at < ?)
+                """,
+                claimToken,
+                Timestamp.from(claimedAt),
+                Timestamp.from(claimedAt),
+                batchId,
+                Timestamp.from(staleBefore));
+        return rows == 1;
+    }
+
+    @Override
+    public boolean markPaidIfClaimed(UUID batchId, UUID claimToken, Instant updatedAt) {
+        int rows = jdbcTemplate.update(
+                """
+                UPDATE settlement.settlement_batches
+                SET status = 'PAID',
+                    failure_reason = NULL,
+                    payout_claim_token = NULL,
+                    payout_claimed_at = NULL,
+                    updated_at = ?
+                WHERE id = ? AND status = 'LOCKED' AND payout_claim_token = ?
+                """,
+                Timestamp.from(updatedAt),
+                batchId,
+                claimToken);
+        return rows == 1;
+    }
+
+    @Override
+    public boolean markRejectedIfClaimed(
+            UUID batchId, UUID claimToken, String failureReason, Instant updatedAt) {
+        int rows = jdbcTemplate.update(
+                """
+                UPDATE settlement.settlement_batches
+                SET status = 'REJECTED',
+                    failure_reason = ?,
+                    payout_claim_token = NULL,
+                    payout_claimed_at = NULL,
+                    updated_at = ?
+                WHERE id = ? AND status = 'LOCKED' AND payout_claim_token = ?
+                """,
+                failureReason,
+                Timestamp.from(updatedAt),
+                batchId,
+                claimToken);
+        return rows == 1;
+    }
+
+    @Override
     public boolean markPaidIfLocked(UUID batchId, Instant updatedAt) {
         int rows = jdbcTemplate.update(
                 """

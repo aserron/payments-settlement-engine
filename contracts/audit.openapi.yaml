@@ -144,6 +144,22 @@ paths:
                 $ref: "#/components/schemas/AlertList"
         "400":
           $ref: "#/components/responses/BadRequest"
+  /v1/audit/alerts/evaluate:
+    post:
+      operationId: evaluateAlerts
+      summary: Trigger synchronized stuck-state alert evaluation
+      description: Serializes stuck-state evaluation under a PostgreSQL advisory lock and snapshot transaction.
+      tags:
+        - Alerts
+      responses:
+        "200":
+          description: Alerts evaluated and returned.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlertList"
+        "400":
+          $ref: "#/components/responses/BadRequest"
   /v1/audit/alerts/{id}:
     patch:
       operationId: updateAlert

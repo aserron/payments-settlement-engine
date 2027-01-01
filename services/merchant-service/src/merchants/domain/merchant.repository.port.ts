@@ -12,11 +12,17 @@ export interface MerchantRepositoryPort {
   bulkInsert(merchants: Merchant[]): Merchant[];
   findById(id: string): Merchant | null;
   list(filter: ListMerchantsFilter): Merchant[];
-  updateRules(merchant: Merchant): Merchant;
+  updateRules(merchant: Merchant, expectedVersion?: number): Merchant;
   updateStatus(
     merchant: Merchant,
     previousStatus: MerchantStatus,
     reason?: string,
+    expectedVersion?: number,
+  ): Merchant;
+  updateRulesAtomic(id: string, transform: (current: Merchant) => Merchant): Merchant;
+  updateStatusAtomic(
+    id: string,
+    transform: (current: Merchant) => { updated: Merchant; previousStatus: MerchantStatus; reason?: string },
   ): Merchant;
   ping(): boolean;
 }

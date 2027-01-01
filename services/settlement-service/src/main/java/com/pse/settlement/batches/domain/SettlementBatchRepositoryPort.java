@@ -15,6 +15,12 @@ public interface SettlementBatchRepositoryPort {
 
     void insertBatchWithItems(SettlementBatch batch, List<EligibleSale> items, List<UUID> itemIds);
 
+    boolean claimForPayout(UUID batchId, UUID claimToken, Instant claimedAt, Instant staleBefore);
+
+    boolean markPaidIfClaimed(UUID batchId, UUID claimToken, Instant updatedAt);
+
+    boolean markRejectedIfClaimed(UUID batchId, UUID claimToken, String failureReason, Instant updatedAt);
+
     boolean markPaidIfLocked(UUID batchId, Instant updatedAt);
 
     boolean markRejectedIfLocked(UUID batchId, String failureReason, Instant updatedAt);

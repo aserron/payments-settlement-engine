@@ -291,4 +291,30 @@ func TestFxHttpWithFrankfurterPrimaryAndFallback(t *testing.T) {
 		t.Fatalf("snapshot GET status = %d, want 200", snapRes.StatusCode)
 	}
 	snapRes.Body.Close()
+
+	// 4. Stats endpoint reports live provider metadata, counters, and cached rates.
+	statsRes, err := http.Get(ts.URL + "/v1/fx/stats")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if statsRes.StatusCode != http.StatusOK {
+		t.Fatalf("GET /v1/fx/stats status = %d, want 200", statsRes.StatusCode)
+	}
+	var stats domain.FxServiceStats
+	if err := json.NewDecoder(statsRes.Body).Decode(&stats); err != nil {
+		t.Fatal(err)
+	}
+	statsRes.Body.Close()
+	if stats.PrimaryProvider != "frankfurter" || stats.FallbackProvider != "fallback-mock" {
+		t.Fatalf("unexpected provider metadata in stats: %+v", stats)
+	}
+	if stats.Counters.TotalRequests != 3 || stats.Counters.PrimarySuccesses != 1 || stats.Counters.FallbackUses != 2 {
+		t.Fatalf("unexpected counters in stats: %+v", stats.Counters)
+	}
+	if stats.CachedPairs != 3 || len(stats.Rates) != 3 {
+		t.Fatalf("expected 3 cached pairs, got %d (%d rates)", stats.CachedPairs, len(stats.Rates))
+	}
+	if len(stats.PrimaryCurrencies) == 0 || len(stats.FallbackCurrencies) == 0 {
+		t.Fatalf("expected non-empty supported currency lists")
+	}
 }
