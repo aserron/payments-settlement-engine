@@ -11,4 +11,8 @@ public record MerchantProfile(
     public boolean isSuspended() {
         return "SUSPENDED".equals(status);
     }
+
+    public boolean isPayoutHold() {
+        return "PAYOUT_HOLD".equals(status);
+    }
 }
