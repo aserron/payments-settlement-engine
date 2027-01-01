@@ -42,7 +42,7 @@ flowchart TB
 
 ## 2. Polyglot Stack & Bounded Contexts
 
-Every backend service follows **DDD + Screaming Architecture + Hexagonal (Ports & Adapters)** as defined in [docs/engineering-standards.md](engineering-standards.md), separating `domain/`, `application/`, and `infrastructure/` with a local `MODULE.md`.
+Every backend service follows **DDD + Feature based layout + Hexagonal (Ports & Adapters)** as defined in [docs/engineering-standards.md](engineering-standards.md), separating `domain/`, `application/`, and `infrastructure/` with a local `MODULE.md`.
 
 | Service | Runtime & Framework | Responsibility | Key Patterns |
 | :--- | :--- | :--- | :--- |
