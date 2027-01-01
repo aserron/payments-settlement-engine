@@ -8,6 +8,14 @@ from uuid import uuid4
 
 from fastapi import FastAPI, Request, Response
 
+from audit_monitor.monitoring.application.alert_service import AlertService
+from audit_monitor.monitoring.application.metrics_service import MetricsService
+from audit_monitor.monitoring.application.trace_service import SaleTraceService
+from audit_monitor.monitoring.infrastructure.merchant_client import HttpMerchantClient
+from audit_monitor.monitoring.infrastructure.postgres_repository import (
+    PostgresMonitoringRepository,
+)
+from audit_monitor.monitoring.infrastructure.router import router as monitoring_router
 from audit_monitor.reconciliation.application.service import ReconciliationService
 from audit_monitor.reconciliation.infrastructure.fx_client import HttpFxQuoteClient
 from audit_monitor.reconciliation.infrastructure.postgres_repository import (
@@ -27,14 +35,29 @@ def create_app(
     *,
     settings: Settings | None = None,
     reconciliation_service: ReconciliationService | None = None,
+    trace_service: SaleTraceService | None = None,
+    alert_service: AlertService | None = None,
+    metrics_service: MetricsService | None = None,
 ) -> FastAPI:
     """Create and configure the audit-monitor-service FastAPI application."""
     cfg = settings or Settings()
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        if reconciliation_service is not None:
-            app.state.reconciliation_service = reconciliation_service
+        if (
+            reconciliation_service is not None
+            or trace_service is not None
+            or alert_service is not None
+            or metrics_service is not None
+        ):
+            if reconciliation_service is not None:
+                app.state.reconciliation_service = reconciliation_service
+            if trace_service is not None:
+                app.state.trace_service = trace_service
+            if alert_service is not None:
+                app.state.alert_service = alert_service
+            if metrics_service is not None:
+                app.state.metrics_service = metrics_service
             yield
             return
 
@@ -43,18 +66,41 @@ def create_app(
         database.ensure_audit_schema()
 
         fx_client = HttpFxQuoteClient(cfg.fx_service_url)
+        merchant_client = HttpMerchantClient(cfg.merchant_service_url)
+        clock = SystemClock()
         repo = PostgresReconciliationRepository(database)
+        monitoring_repo = PostgresMonitoringRepository(database)
+
         app.state.database = database
         app.state.fx_client = fx_client
+        app.state.merchant_client = merchant_client
         app.state.reconciliation_service = ReconciliationService(
             settlement_reader=repo,
             report_repository=repo,
             fx_client=fx_client,
-            clock=SystemClock(),
+            clock=clock,
+        )
+        app.state.trace_service = SaleTraceService(
+            reader=monitoring_repo,
+            fx_client=fx_client,
+        )
+        app.state.alert_service = AlertService(
+            reader=monitoring_repo,
+            alert_repo=monitoring_repo,
+            merchant_client=merchant_client,
+            clock=clock,
+            cutoff_interval_seconds=cfg.cutoff_interval_seconds,
+            overdue_locked_seconds=cfg.overdue_locked_seconds,
+        )
+        app.state.metrics_service = MetricsService(
+            reader=monitoring_repo,
+            alert_repo=monitoring_repo,
+            clock=clock,
         )
         try:
             yield
         finally:
+            merchant_client.close()
             fx_client.close()
             database.close()
 
@@ -88,6 +134,7 @@ def create_app(
 
     app.include_router(health_router)
     app.include_router(reconciliation_router)
+    app.include_router(monitoring_router)
     return app
 
 
