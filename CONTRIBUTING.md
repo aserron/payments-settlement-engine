@@ -18,8 +18,9 @@ This repository follows a structured **Git Flow** workflow designed to maintain 
 
 **Branch Retention Rule:** Branches are **kept after merge** (do not delete remote or local feature branches on merge) so the full progression remains available for evaluation.
 
-## 2. Commit Discipline (Sub-Goal Progression)
+## 2. Commit Discipline (Sub-Goal Progression & Signed Commits)
 
+- **Signed Commits & Tags (Required)**: All commits and tags must be cryptographically signed using **GPG or SSH** (`commit.gpgsign = true`, `tag.gpgsign = true`).
 - **Commit after every achieved sub-goal** within an issue so the git log tells the story of how the problem was solved (e.g., failing test → domain model → adapter → linter/verification).
 - Use **Conventional Commits**: `<type>(<scope>): <concise imperative summary>`
   - Examples:

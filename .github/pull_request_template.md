@@ -12,6 +12,7 @@
 ## Verification
 <!-- Exact commands run and observed results (linters, type checks, unit/integration tests) -->
 - [ ] Linters & type checks pass
+- [ ] All commits are signed (GPG/SSH)
 - [ ] Tests pass (TDD / invariants verified)
 - [ ] `MODULE.md` / docs updated if bounded context or contracts changed
 
