@@ -1,0 +1,247 @@
+openapi: 3.1.0
+info:
+  title: FX Service API
+  version: 1.0.0
+  description: |
+    Time-bounded FX quoting service backed by Redis TTL caching, `singleflight` stampede protection,
+    commercial spread application, provider failover, and deterministic fault-injection hooks.
+  license:
+    name: MIT
+    identifier: MIT
+servers:
+  - url: http://localhost:8082
+    description: Local fx-service instance
+tags:
+  - name: Quotes
+    description: Spread-adjusted FX quotes and immutable historical snapshots.
+  - name: Admin
+    description: Cache flush and fault-injection hooks for adversarial testing.
+  - name: System
+    description: Service health and liveness probes.
+paths:
+  /v1/fx/quote:
+    get:
+      operationId: getFxQuote
+      summary: Obtain a locked FX quote
+      description: Returns a spread-adjusted, cached FX quote coalesced on cache misses via singleflight.
+      tags:
+        - Quotes
+      parameters:
+        - name: from
+          in: query
+          required: true
+          description: Presentment (base) ISO 4217 currency code.
+          schema:
+            $ref: "./common/problem-details.yaml#/components/schemas/CurrencyCode"
+        - name: to
+          in: query
+          required: true
+          description: Settlement (quote) ISO 4217 currency code.
+          schema:
+            $ref: "./common/problem-details.yaml#/components/schemas/CurrencyCode"
+      responses:
+        "200":
+          description: FX quote issued and snapshot persisted.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FxQuote"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /v1/fx/quotes/{quote_id}:
+    get:
+      operationId: getFxQuoteSnapshot
+      summary: Retrieve immutable FX quote snapshot
+      description: Returns a previously issued quote snapshot by its identifier for audit and sale tracing.
+      tags:
+        - Quotes
+      parameters:
+        - name: quote_id
+          in: path
+          required: true
+          description: Unique FX quote identifier.
+          schema:
+            type: string
+            example: "fxq_01950a00-2222-7000-8000-000000000001"
+      responses:
+        "200":
+          description: FX quote snapshot found.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FxQuote"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /v1/fx/rates:
+    get:
+      operationId: listFxRates
+      summary: List current cached FX rates
+      description: Returns currently cached base and effective rates across supported currency pairs.
+      tags:
+        - Quotes
+      responses:
+        "200":
+          description: Cached FX rates returned.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FxRateList"
+        "503":
+          $ref: "#/components/responses/ServiceUnavailable"
+  /v1/fx/admin/cache:
+    delete:
+      operationId: flushFxCache
+      summary: Flush Redis FX cache
+      description: Clears all cached FX rates to trigger cold-cache and singleflight stampede tests.
+      tags:
+        - Admin
+      responses:
+        "204":
+          description: Cache flushed.
+        "500":
+          $ref: "#/components/responses/InternalError"
+  /v1/fx/admin/faults:
+    put:
+      operationId: configureFxFaults
+      summary: Configure FX fault injection
+      description: Enables or disables simulated upstream outages (503), injected latency, and primary provider failover.
+      tags:
+        - Admin
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/FaultConfig"
+      responses:
+        "200":
+          description: Fault configuration updated.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/FaultConfig"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+  /health:
+    get:
+      operationId: getFxHealth
+      summary: Health check
+      description: Returns liveness status for fx-service.
+      tags:
+        - System
+      responses:
+        "200":
+          description: Service is healthy.
+          content:
+            application/json:
+              schema:
+                $ref: "./common/problem-details.yaml#/components/schemas/HealthResponse"
+components:
+  responses:
+    BadRequest:
+      description: Malformed request parameters or payload.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "./common/problem-details.yaml#/components/schemas/ProblemDetails"
+    NotFound:
+      description: FX quote snapshot not found.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "./common/problem-details.yaml#/components/schemas/ProblemDetails"
+    UnprocessableEntity:
+      description: Unsupported or invalid currency pair.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "./common/problem-details.yaml#/components/schemas/ProblemDetails"
+    ServiceUnavailable:
+      description: FX providers unavailable or rate is stale; fail fast.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "./common/problem-details.yaml#/components/schemas/ProblemDetails"
+    InternalError:
+      description: Unexpected server error.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "./common/problem-details.yaml#/components/schemas/ProblemDetails"
+  schemas:
+    FxQuote:
+      type: object
+      description: Immutable, time-bounded exchange rate snapshot with applied commercial spread.
+      required:
+        - quote_id
+        - base_currency
+        - quote_currency
+        - base_rate
+        - spread_bps
+        - effective_rate
+        - provider
+        - quoted_at
+        - expires_at
+      properties:
+        quote_id:
+          type: string
+          example: "fxq_01950a00-2222-7000-8000-000000000001"
+        base_currency:
+          $ref: "./common/problem-details.yaml#/components/schemas/CurrencyCode"
+        quote_currency:
+          $ref: "./common/problem-details.yaml#/components/schemas/CurrencyCode"
+        base_rate:
+          $ref: "./common/problem-details.yaml#/components/schemas/FixedScaleDecimal"
+        spread_bps:
+          type: integer
+          minimum: 0
+          description: Commercial spread applied in basis points.
+          example: 50
+        effective_rate:
+          $ref: "./common/problem-details.yaml#/components/schemas/FixedScaleDecimal"
+        provider:
+          type: string
+          example: "primary-mock"
+        quoted_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+    FxRateList:
+      type: object
+      description: Current cached FX rates.
+      required:
+        - rates
+        - fetched_at
+      properties:
+        rates:
+          type: array
+          items:
+            $ref: "#/components/schemas/FxQuote"
+        fetched_at:
+          type: string
+          format: date-time
+    FaultConfig:
+      type: object
+      description: Deterministic fault-injection settings for resilience and chaos testing.
+      required:
+        - outage_enabled
+        - latency_ms
+        - primary_failover
+      properties:
+        outage_enabled:
+          type: boolean
+          description: When true, quote requests fail fast with HTTP 503.
+        latency_ms:
+          type: integer
+          minimum: 0
+          maximum: 30000
+          description: Artificial latency added to upstream rate fetches.
+        primary_failover:
+          type: boolean
+          description: When true, forces the primary provider to fail over to the fallback provider.
