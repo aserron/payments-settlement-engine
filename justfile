@@ -14,6 +14,7 @@ contracts-check:
 # Run unit tests across all initialized polyglot services
 test-unit:
     pnpm --filter @pse/merchant-service test
+    go -C services/fx-service test -race ./...
 
 # Boot core headless stack (PostgreSQL, Redis, backend services)
 up:

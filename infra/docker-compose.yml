@@ -50,6 +50,28 @@ services:
     networks:
       - settlement-net
 
+  fx-service:
+    build:
+      context: ../services/fx-service
+      dockerfile: Dockerfile
+    environment:
+      PORT: "8082"
+      REDIS_ADDR: redis:6379
+      FX_SPREAD_BPS: "50"
+      FX_CACHE_TTL_SECONDS: "30"
+    ports:
+      - "8082:8082"
+    depends_on:
+      redis:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8082/health >/dev/null || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - settlement-net
+
   gateway:
     image: caddy:2-alpine
     profiles: ["ui"]
