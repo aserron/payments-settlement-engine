@@ -1,0 +1,25 @@
+name: fx-outage
+description: Upstream FX outage scenario validating fail-fast 503 rejection on cross-currency sales.
+seed: 4004
+merchant_count: 8
+tps: 30
+duration_seconds: 3
+zipf_exponent: 1.0
+duplicate_ratio_bps: 0
+mutation_ratio_bps: 0
+cross_merchant_dup_ratio_bps: 0
+ticket_median_minor: 4000
+ticket_sigma: 0.4
+currency_weights:
+  - currency: EUR
+    weight: 40
+  - currency: USD
+    weight: 30
+  - currency: BRL
+    weight: 30
+fx_flush_cache: true
+fx_faults:
+  outage_enabled: true
+  latency_ms: 0
+  primary_failover: false
+restore_fx_faults_on_finish: true

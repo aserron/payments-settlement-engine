@@ -1,0 +1,23 @@
+name: duplicate-storm
+description: Heavy replay storm mixing exact replays (200), conflicting mutations (409), and cross-merchant collisions (201).
+seed: 2002
+merchant_count: 10
+tps: 50
+duration_seconds: 3
+zipf_exponent: 1.4
+duplicate_ratio_bps: 3000
+mutation_ratio_bps: 1500
+cross_merchant_dup_ratio_bps: 1000
+ticket_median_minor: 5000
+ticket_sigma: 0.5
+currency_weights:
+  - currency: USD
+    weight: 45
+  - currency: EUR
+    weight: 25
+  - currency: BRL
+    weight: 15
+  - currency: UYU
+    weight: 15
+fx_flush_cache: false
+restore_fx_faults_on_finish: false
