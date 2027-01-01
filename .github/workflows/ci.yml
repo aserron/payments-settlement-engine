@@ -1,0 +1,126 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  contract-and-static:
+    name: Gate 1 - Contract & Static
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: extractions/setup-just@v2
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: "12.31.0"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache-dependency-path: services/fx-service/go.sum
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install workspace JS/TS dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Validate OpenAPI 3.1 contracts
+        run: just contracts-check
+
+      - name: Lint and typecheck merchant-service
+        run: |
+          pnpm --filter @pse/merchant-service run lint
+          pnpm --filter @pse/merchant-service run typecheck
+
+      - name: Lint and typecheck traffic-simulator
+        run: |
+          pnpm --filter @pse/traffic-simulator run lint
+          pnpm --filter @pse/traffic-simulator run typecheck
+
+      - name: Lint and build Web UIs
+        run: |
+          pnpm --filter audit-ui run lint
+          pnpm --filter audit-ui run build
+          pnpm --filter simulator-ui run lint
+          pnpm --filter simulator-ui run build
+
+      - name: Vet fx-service
+        run: go -C services/fx-service vet ./...
+
+      - name: Lint, format-check, and typecheck audit-monitor-service
+        run: |
+          uv --directory services/audit-monitor-service sync --frozen
+          uv --directory services/audit-monitor-service run ruff check src tests
+          uv --directory services/audit-monitor-service run ruff format --check src tests
+          uv --directory services/audit-monitor-service run mypy src
+
+  unit-and-integration:
+    name: Gate 2 - Unit & Testcontainers
+    runs-on: ubuntu-latest
+    needs: contract-and-static
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: extractions/setup-just@v2
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: "12.31.0"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: pnpm
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26"
+          cache-dependency-path: services/fx-service/go.sum
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "25"
+          cache: maven
+
+      - uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.13"
+
+      - name: Install dependencies
+        run: |
+          pnpm install --frozen-lockfile
+          uv --directory services/audit-monitor-service sync --frozen
+
+      - name: Run isolated service unit and Testcontainers tests
+        run: just test-unit
+
+  e2e-ground-truth:
+    name: Gate 3 - E2E Ground-Truth Verification
+    runs-on: ubuntu-latest
+    needs: unit-and-integration
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: extractions/setup-just@v2
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Verify steady-state preset
+        run: just verify steady-state
+
+      - name: Verify duplicate-storm preset
+        run: just verify duplicate-storm

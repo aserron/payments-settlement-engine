@@ -1,4 +1,6 @@
 http://:8080 {
+    redir / /audit/ 302
+
     handle /health {
         respond "ok" 200
     }
