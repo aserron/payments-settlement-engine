@@ -1,0 +1,443 @@
+openapi: 3.1.0
+info:
+  title: Traffic Simulator API
+  version: 1.0.0
+  description: |
+    Deterministic seeded workload generator and independent ground-truth verifier storing every
+    accepted `201 Created` sale in isolated SQLite WAL storage for exact minor-unit parity checks.
+  license:
+    name: MIT
+    identifier: MIT
+servers:
+  - url: http://localhost:8085
+    description: Local traffic-simulator instance
+tags:
+  - name: Presets
+    description: Adversarial workload presets loaded from `presets/`.
+  - name: Runs
+    description: Simulation run lifecycle, SSE telemetry, and ground-truth verification.
+  - name: Actions
+    description: Proxy controls for settlement netting and FX fault injection.
+  - name: System
+    description: Service health and liveness probes.
+paths:
+  /v1/sim/presets:
+    get:
+      operationId: listSimPresets
+      summary: List simulation presets
+      description: Returns available YAML scenario presets from the `presets/` directory.
+      tags:
+        - Presets
+      responses:
+        "200":
+          description: List of presets.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PresetList"
+  /v1/sim/setup/merchants:
+    post:
+      operationId: seedSimMerchants
+      summary: Seed deterministic merchant pool
+      description: Generates merchants from a seed and calls merchant-service bulk onboarding.
+      tags:
+        - Presets
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SeedMerchantsRequest"
+      responses:
+        "201":
+          description: Merchant pool seeded.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SeedMerchantsResponse"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "502":
+          $ref: "#/components/responses/BadGateway"
+  /v1/sim/runs:
+    post:
+      operationId: startSimRun
+      summary: Start a seeded simulation run
+      description: Launches a deterministic traffic generation run from a preset or custom parameters.
+      tags:
+        - Runs
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/StartSimRunRequest"
+      responses:
+        "201":
+          description: Simulation run started.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SimRun"
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "422":
+          $ref: "#/components/responses/UnprocessableEntity"
+    get:
+      operationId: listSimRuns
+      summary: List simulation runs
+      description: Returns past and active simulation runs ordered newest first.
+      tags:
+        - Runs
+      responses:
+        "200":
+          description: List of simulation runs.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SimRunList"
+  /v1/sim/runs/{run_id}:
+    get:
+      operationId: getSimRun
+      summary: Retrieve simulation run details
+      description: Fetches status, seed, preset, and outcome counters for a simulation run.
+      tags:
+        - Runs
+      parameters:
+        - $ref: "#/components/parameters/RunId"
+      responses:
+        "200":
+          description: Simulation run found.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SimRun"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /v1/sim/runs/{run_id}/stop:
+    post:
+      operationId: stopSimRun
+      summary: Stop an active simulation run
+      description: Signals a running workload generator to stop gracefully.
+      tags:
+        - Runs
+      parameters:
+        - $ref: "#/components/parameters/RunId"
+      responses:
+        "200":
+          description: Simulation run stopped.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SimRun"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /v1/sim/runs/{run_id}/stream:
+    get:
+      operationId: streamSimRun
+      summary: Stream live telemetry over SSE
+      description: Streams real-time TPS, status-code counts, and latency percentiles via Server-Sent Events.
+      tags:
+        - Runs
+      parameters:
+        - $ref: "#/components/parameters/RunId"
+      responses:
+        "200":
+          description: SSE telemetry stream.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /v1/sim/runs/{run_id}/verify:
+    post:
+      operationId: verifySimRun
+      summary: Verify ground-truth parity
+      description: Compares local SQLite `201 Created` counts and minor-unit totals per currency against audit-monitor-service.
+      tags:
+        - Runs
+      parameters:
+        - $ref: "#/components/parameters/RunId"
+      responses:
+        "200":
+          description: Ground-truth parity verification result.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GroundTruthReport"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/Conflict"
+  /v1/sim/actions/settlement:
+    post:
+      operationId: triggerSimSettlement
+      summary: Trigger settlement netting (proxy)
+      description: Proxies a cut-off settlement run command to settlement-service.
+      tags:
+        - Actions
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                cutoff_at:
+                  type: string
+                  format: date-time
+                merchant_id:
+                  type: string
+      responses:
+        "200":
+          description: Settlement action forwarded.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "502":
+          $ref: "#/components/responses/BadGateway"
+  /v1/sim/actions/faults:
+    post:
+      operationId: triggerSimFaults
+      summary: Configure FX faults (proxy)
+      description: Proxies fault-injection configuration to fx-service admin endpoints.
+      tags:
+        - Actions
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required:
+                - outage_enabled
+                - latency_ms
+                - primary_failover
+              properties:
+                outage_enabled:
+                  type: boolean
+                latency_ms:
+                  type: integer
+                  minimum: 0
+                primary_failover:
+                  type: boolean
+      responses:
+        "200":
+          description: Fault configuration forwarded.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "502":
+          $ref: "#/components/responses/BadGateway"
+  /health:
+    get:
+      operationId: getSimHealth
+      summary: Health check
+      description: Returns liveness status for traffic-simulator.
+      tags:
+        - System
+      responses:
+        "200":
+          description: Service is healthy.
+          content:
+            application/json:
+              schema:
+                $ref: "./common/problem-details.yaml#/components/schemas/HealthResponse"
+components:
+  parameters:
+    RunId:
+      name: run_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+  responses:
+    BadRequest:
+      description: Malformed request parameters or body.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "./common/problem-details.yaml#/components/schemas/ProblemDetails"
+    NotFound:
+      description: Simulation run not found.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "./common/problem-details.yaml#/components/schemas/ProblemDetails"
+    Conflict:
+      description: Run state does not permit this operation.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "./common/problem-details.yaml#/components/schemas/ProblemDetails"
+    UnprocessableEntity:
+      description: Invalid preset or workload configuration.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "./common/problem-details.yaml#/components/schemas/ProblemDetails"
+    BadGateway:
+      description: Downstream service call failed.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "./common/problem-details.yaml#/components/schemas/ProblemDetails"
+  schemas:
+    PresetSummary:
+      type: object
+      required:
+        - name
+        - description
+      properties:
+        name:
+          type: string
+          example: "steady-state"
+        description:
+          type: string
+    PresetList:
+      type: object
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/PresetSummary"
+    SeedMerchantsRequest:
+      type: object
+      required:
+        - seed
+        - count
+      properties:
+        seed:
+          type: integer
+          format: int64
+        count:
+          type: integer
+          minimum: 1
+          maximum: 500
+    SeedMerchantsResponse:
+      type: object
+      required:
+        - seed
+        - created_count
+      properties:
+        seed:
+          type: integer
+          format: int64
+        created_count:
+          type: integer
+          minimum: 0
+    StartSimRunRequest:
+      type: object
+      properties:
+        preset:
+          type: string
+          example: "steady-state"
+        seed:
+          type: integer
+          format: int64
+        tps:
+          type: integer
+          minimum: 1
+        duration_seconds:
+          type: integer
+          minimum: 1
+        duplicate_ratio_bps:
+          type: integer
+          minimum: 0
+          maximum: 10000
+    SimRunStatus:
+      type: string
+      enum:
+        - RUNNING
+        - COMPLETED
+        - STOPPED
+        - FAILED
+    SimRun:
+      type: object
+      required:
+        - run_id
+        - status
+        - seed
+        - started_at
+      properties:
+        run_id:
+          type: string
+          format: uuid
+        preset:
+          type:
+            - string
+            - "null"
+        status:
+          $ref: "#/components/schemas/SimRunStatus"
+        seed:
+          type: integer
+          format: int64
+        started_at:
+          type: string
+          format: date-time
+        ended_at:
+          type:
+            - string
+            - "null"
+          format: date-time
+    SimRunList:
+      type: object
+      required:
+        - items
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/SimRun"
+    CurrencyParityDiff:
+      type: object
+      required:
+        - currency
+        - expected_count
+        - actual_count
+        - expected_gross_minor
+        - actual_gross_minor
+        - matched
+      properties:
+        currency:
+          $ref: "./common/problem-details.yaml#/components/schemas/CurrencyCode"
+        expected_count:
+          type: integer
+          format: int64
+        actual_count:
+          type: integer
+          format: int64
+        expected_gross_minor:
+          $ref: "./common/problem-details.yaml#/components/schemas/MoneyMinor"
+        actual_gross_minor:
+          $ref: "./common/problem-details.yaml#/components/schemas/MoneyMinor"
+        matched:
+          type: boolean
+    GroundTruthReport:
+      type: object
+      required:
+        - run_id
+        - matched
+        - diffs
+      properties:
+        run_id:
+          type: string
+          format: uuid
+        matched:
+          type: boolean
+        diffs:
+          type: array
+          items:
+            $ref: "#/components/schemas/CurrencyParityDiff"
