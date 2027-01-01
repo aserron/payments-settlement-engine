@@ -1,0 +1,28 @@
+# syntax=docker/dockerfile:1
+
+FROM golang:1.26-alpine AS builder
+WORKDIR /src
+
+COPY go.mod go.sum ./
+RUN go mod download
+
+COPY . .
+RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/fx-service ./cmd/fx-service
+
+FROM alpine:3.21 AS runtime
+RUN apk add --no-cache ca-certificates wget \
+    && addgroup -S appgroup \
+    && adduser -S appuser -G appgroup
+
+COPY --from=builder /out/fx-service /usr/local/bin/fx-service
+
+USER appuser
+
+ENV PORT=8082 \
+    REDIS_ADDR=redis:6379 \
+    FX_SPREAD_BPS=50 \
+    FX_CACHE_TTL_SECONDS=30
+
+EXPOSE 8082
+
+ENTRYPOINT ["/usr/local/bin/fx-service"]
