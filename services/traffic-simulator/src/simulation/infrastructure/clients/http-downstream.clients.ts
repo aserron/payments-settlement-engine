@@ -32,6 +32,36 @@ export class HttpMerchantApiClient implements MerchantApiPort {
       );
     }
 
+    if (response.status === 409) {
+      // Partial or full overlap with already-seeded merchants (for example after a
+      // simulator restart or repeated Seed Merchants clicks): onboard any missing IDs.
+      let createdCount = 0;
+      for (const merchant of merchants) {
+        let singleRes: Response;
+        try {
+          singleRes = await fetch(`${this.baseUrl}/v1/merchants`, {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify(merchant),
+          });
+        } catch {
+          throw DomainError.badGateway(
+            "MERCHANT_SERVICE_UNAVAILABLE",
+            "merchant-service is unreachable during merchant setup.",
+          );
+        }
+        if (singleRes.status === 201) {
+          createdCount++;
+        } else if (singleRes.status !== 409) {
+          throw DomainError.badGateway(
+            "MERCHANT_SERVICE_ERROR",
+            `merchant-service returned HTTP ${singleRes.status} during merchant setup.`,
+          );
+        }
+      }
+      return createdCount;
+    }
+
     if (!response.ok) {
       throw DomainError.badGateway(
         "MERCHANT_SERVICE_ERROR",
