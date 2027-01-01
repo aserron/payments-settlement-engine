@@ -1,0 +1,20 @@
+# Normalize line endings across Windows (pwsh) and Linux/Docker environments
+* text=auto eol=lf
+
+# Keep Windows PowerShell and batch scripts in CRLF
+*.ps1  text eol=crlf
+*.psm1 text eol=crlf
+*.psd1 text eol=crlf
+*.bat  text eol=crlf
+*.cmd  text eol=crlf
+
+# Binary files
+*.png  binary
+*.jpg  binary
+*.jpeg binary
+*.gif  binary
+*.ico  binary
+*.webp binary
+*.woff binary
+*.woff2 binary
+*.jar  binary
