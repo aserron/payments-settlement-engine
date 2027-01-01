@@ -32,9 +32,7 @@ def check_zero_sum_ledger(entries: list[LedgerEntrySnapshot]) -> InvariantResult
             elif entry.direction == "CREDIT":
                 totals[key][1] += amount
             else:
-                violations.append(
-                    f"entry={entry.id} has invalid direction '{entry.direction}'"
-                )
+                violations.append(f"entry={entry.id} has invalid direction '{entry.direction}'")
 
         for (journal_id, currency), (debits, credits) in sorted(
             totals.items(), key=lambda item: (str(item[0][0]), item[0][1])
@@ -194,7 +192,8 @@ def check_fx_quote_expiry_compliance(
             if quote.expires_at < sale.created_at:
                 violations.append(
                     f"sale={sale.id} uses expired fx_quote_id='{sale.fx_quote_id}' "
-                    f"(expires_at={quote.expires_at.isoformat()} < created_at={sale.created_at.isoformat()})"
+                    f"(expires_at={quote.expires_at.isoformat()} < "
+                    f"created_at={sale.created_at.isoformat()})"
                 )
 
             try:

@@ -178,9 +178,7 @@ class PostgresReconciliationRepository:
                 return None
             return self._map_report(row)
 
-    def list_reports(
-        self, before_id: UUID | None, limit: int
-    ) -> list[ReconciliationReport]:
+    def list_reports(self, before_id: UUID | None, limit: int) -> list[ReconciliationReport]:
         with self._database.pool.connection() as conn, conn.cursor() as cur:
             if before_id is None:
                 cur.execute(

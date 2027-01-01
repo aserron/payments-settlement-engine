@@ -15,8 +15,6 @@ class Settings(BaseSettings):
         alias="DB_URL",
     )
     fx_service_url: str = Field(default="http://localhost:8082", alias="FX_SERVICE_URL")
-    merchant_service_url: str = Field(
-        default="http://localhost:8081", alias="MERCHANT_SERVICE_URL"
-    )
+    merchant_service_url: str = Field(default="http://localhost:8081", alias="MERCHANT_SERVICE_URL")
     cutoff_interval_seconds: int = Field(default=300, alias="AUDIT_CUTOFF_INTERVAL_SECONDS")
     overdue_locked_seconds: int = Field(default=300, alias="AUDIT_OVERDUE_LOCKED_SECONDS")

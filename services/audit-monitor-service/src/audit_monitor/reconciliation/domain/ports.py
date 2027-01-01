@@ -28,9 +28,7 @@ class ReconciliationRepositoryPort(Protocol):
 
     def get_report(self, report_id: UUID) -> ReconciliationReport | None: ...
 
-    def list_reports(
-        self, before_id: UUID | None, limit: int
-    ) -> list[ReconciliationReport]: ...
+    def list_reports(self, before_id: UUID | None, limit: int) -> list[ReconciliationReport]: ...
 
 
 class FxQuoteClientPort(Protocol):

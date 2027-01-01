@@ -62,12 +62,7 @@ class ReconciliationService:
             fx_quotes=fx_quotes,
         )
         now = self._clock.now()
-        passed = (
-            zero_sum.passed
-            and payable.passed
-            and sale_batch_1to1.passed
-            and fx_expiry.passed
-        )
+        passed = zero_sum.passed and payable.passed and sale_batch_1to1.passed and fx_expiry.passed
         report = ReconciliationReport(
             id=generate_uuidv7(int(now.timestamp() * 1000)),
             passed=passed,
