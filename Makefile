@@ -57,4 +57,4 @@ test: ## Run unit tests and frontend builds across all workspace services
 	pnpm --filter @pse/merchant-service test && go -C services/fx-service test -race ./... && mvn -f services/settlement-service/pom.xml -B test && uv --directory services/audit-monitor-service run pytest && pnpm --filter @pse/traffic-simulator test && pnpm --filter audit-ui run build && pnpm --filter simulator-ui run build
 
 verify: ## Run headless E2E ground-truth preset verification (override with PRESET=...)
-	node scripts/verify-preset.mjs $(PRESET)
+	@$(COMPOSE_PWSH) node scripts/verify-preset.mjs $(PRESET); exit $$LASTEXITCODE"
