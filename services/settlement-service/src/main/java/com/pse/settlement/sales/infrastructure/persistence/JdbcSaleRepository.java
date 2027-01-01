@@ -57,12 +57,17 @@ public class JdbcSaleRepository implements SaleRepositoryPort {
     public Optional<Sale> findById(UUID saleId) {
         List<Sale> rows = jdbcTemplate.query(
                 """
-                SELECT id, merchant_id, transaction_id, payload_hash,
-                       presentment_amount_minor, presentment_currency, settlement_currency,
-                       settlement_gross_minor, fee_minor, net_merchant_minor,
-                       fx_quote_id, locked_rate, created_at
-                FROM settlement.sales
-                WHERE id = ?
+                SELECT s.id, s.merchant_id, s.transaction_id, s.payload_hash,
+                       s.presentment_amount_minor, s.presentment_currency, s.settlement_currency,
+                       s.settlement_gross_minor, s.fee_minor, s.net_merchant_minor,
+                       s.fx_quote_id, s.locked_rate, s.created_at,
+                       sbi.batch_id AS active_batch_id, b.status AS batch_status
+                FROM settlement.sales s
+                LEFT JOIN settlement.settlement_batch_items sbi
+                  ON sbi.sale_id = s.id AND sbi.is_active = TRUE
+                LEFT JOIN settlement.settlement_batches b
+                  ON b.id = sbi.batch_id
+                WHERE s.id = ?
                 """,
                 JdbcSaleRepository::mapRow,
                 saleId);
@@ -73,12 +78,17 @@ public class JdbcSaleRepository implements SaleRepositoryPort {
     public Optional<Sale> findByMerchantAndTransactionId(String merchantId, String transactionId) {
         List<Sale> rows = jdbcTemplate.query(
                 """
-                SELECT id, merchant_id, transaction_id, payload_hash,
-                       presentment_amount_minor, presentment_currency, settlement_currency,
-                       settlement_gross_minor, fee_minor, net_merchant_minor,
-                       fx_quote_id, locked_rate, created_at
-                FROM settlement.sales
-                WHERE merchant_id = ? AND transaction_id = ?
+                SELECT s.id, s.merchant_id, s.transaction_id, s.payload_hash,
+                       s.presentment_amount_minor, s.presentment_currency, s.settlement_currency,
+                       s.settlement_gross_minor, s.fee_minor, s.net_merchant_minor,
+                       s.fx_quote_id, s.locked_rate, s.created_at,
+                       sbi.batch_id AS active_batch_id, b.status AS batch_status
+                FROM settlement.sales s
+                LEFT JOIN settlement.settlement_batch_items sbi
+                  ON sbi.sale_id = s.id AND sbi.is_active = TRUE
+                LEFT JOIN settlement.settlement_batches b
+                  ON b.id = sbi.batch_id
+                WHERE s.merchant_id = ? AND s.transaction_id = ?
                 """,
                 JdbcSaleRepository::mapRow,
                 merchantId,
@@ -96,50 +106,72 @@ public class JdbcSaleRepository implements SaleRepositoryPort {
             Instant toExclusive,
             UUID afterId,
             int limit) {
-        // Phase 3 only has POSTED sales (batch tables arrive in Flyway V2 / PSE-011).
-        if ((status != null && status != SaleStatus.POSTED) || batchId != null) {
-            return List.of();
-        }
-
         StringBuilder sql = new StringBuilder(
                 """
-                SELECT id, merchant_id, transaction_id, payload_hash,
-                       presentment_amount_minor, presentment_currency, settlement_currency,
-                       settlement_gross_minor, fee_minor, net_merchant_minor,
-                       fx_quote_id, locked_rate, created_at
-                FROM settlement.sales
+                SELECT s.id, s.merchant_id, s.transaction_id, s.payload_hash,
+                       s.presentment_amount_minor, s.presentment_currency, s.settlement_currency,
+                       s.settlement_gross_minor, s.fee_minor, s.net_merchant_minor,
+                       s.fx_quote_id, s.locked_rate, s.created_at,
+                       sbi.batch_id AS active_batch_id, b.status AS batch_status
+                FROM settlement.sales s
+                LEFT JOIN settlement.settlement_batch_items sbi
+                  ON sbi.sale_id = s.id AND sbi.is_active = TRUE
+                LEFT JOIN settlement.settlement_batches b
+                  ON b.id = sbi.batch_id
                 WHERE 1=1
                 """);
         List<Object> params = new ArrayList<>();
 
         if (merchantId != null && !merchantId.isBlank()) {
-            sql.append(" AND merchant_id = ?");
+            sql.append(" AND s.merchant_id = ?");
             params.add(merchantId);
         }
+        if (status == SaleStatus.POSTED) {
+            sql.append(" AND sbi.batch_id IS NULL");
+        } else if (status == SaleStatus.LOCKED) {
+            sql.append(" AND sbi.batch_id IS NOT NULL AND b.status IN ('LOCKED', 'REJECTED')");
+        } else if (status == SaleStatus.PAID) {
+            sql.append(" AND b.status = 'PAID'");
+        }
+        if (batchId != null) {
+            sql.append(" AND sbi.batch_id = ?");
+            params.add(batchId);
+        }
         if (currency != null && !currency.isBlank()) {
-            sql.append(" AND settlement_currency = ?");
+            sql.append(" AND s.settlement_currency = ?");
             params.add(currency);
         }
         if (fromInclusive != null) {
-            sql.append(" AND created_at >= ?");
+            sql.append(" AND s.created_at >= ?");
             params.add(Timestamp.from(fromInclusive));
         }
         if (toExclusive != null) {
-            sql.append(" AND created_at < ?");
+            sql.append(" AND s.created_at < ?");
             params.add(Timestamp.from(toExclusive));
         }
         if (afterId != null) {
-            sql.append(" AND id > ?");
+            sql.append(" AND s.id > ?");
             params.add(afterId);
         }
 
-        sql.append(" ORDER BY id ASC LIMIT ?");
+        sql.append(" ORDER BY s.id ASC LIMIT ?");
         params.add(limit);
 
         return jdbcTemplate.query(sql.toString(), JdbcSaleRepository::mapRow, params.toArray());
     }
 
     private static Sale mapRow(ResultSet rs, int rowNum) throws SQLException {
+        UUID activeBatchId = rs.getObject("active_batch_id", UUID.class);
+        String batchStatus = rs.getString("batch_status");
+        SaleStatus saleStatus;
+        if (batchStatus == null) {
+            saleStatus = SaleStatus.POSTED;
+        } else if ("PAID".equals(batchStatus)) {
+            saleStatus = SaleStatus.PAID;
+        } else {
+            saleStatus = SaleStatus.LOCKED;
+        }
+
         return new Sale(
                 rs.getObject("id", UUID.class),
                 rs.getString("merchant_id"),
@@ -153,8 +185,8 @@ public class JdbcSaleRepository implements SaleRepositoryPort {
                 rs.getLong("net_merchant_minor"),
                 rs.getString("fx_quote_id"),
                 rs.getString("locked_rate"),
-                SaleStatus.POSTED,
-                null,
+                saleStatus,
+                activeBatchId,
                 rs.getTimestamp("created_at").toInstant());
     }
 }
