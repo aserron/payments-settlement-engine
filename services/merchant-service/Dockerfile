@@ -1,0 +1,34 @@
+# syntax=docker/dockerfile:1
+
+FROM node:22-alpine AS builder
+WORKDIR /app
+
+RUN npm install -g pnpm@12.31.0
+
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
+COPY services/merchant-service/package.json ./services/merchant-service/package.json
+
+RUN pnpm install --frozen-lockfile --filter @pse/merchant-service...
+
+COPY services/merchant-service ./services/merchant-service
+RUN pnpm --filter @pse/merchant-service run build
+RUN pnpm --filter @pse/merchant-service --prod deploy --legacy /app/deploy
+
+FROM node:22-alpine AS runtime
+WORKDIR /app
+
+RUN mkdir -p /data && chown node:node /data
+
+COPY --from=builder --chown=node:node /app/deploy/package.json ./package.json
+COPY --from=builder --chown=node:node /app/deploy/node_modules ./node_modules
+COPY --from=builder --chown=node:node /app/deploy/dist ./dist
+
+USER node
+
+ENV NODE_ENV=production \
+    PORT=8081 \
+    DATABASE_PATH=/data/merchants.db
+
+EXPOSE 8081
+
+CMD ["node", "--no-warnings=ExperimentalWarning", "dist/main.js"]

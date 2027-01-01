@@ -31,6 +31,25 @@ services:
     networks:
       - settlement-net
 
+  merchant-service:
+    build:
+      context: ..
+      dockerfile: services/merchant-service/Dockerfile
+    environment:
+      PORT: "8081"
+      DATABASE_PATH: /data/merchants.db
+    ports:
+      - "8081:8081"
+    volumes:
+      - merchant_sqlite_data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget --spider -q http://127.0.0.1:8081/health || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - settlement-net
+
   gateway:
     image: caddy:2-alpine
     profiles: ["ui"]
@@ -52,3 +71,4 @@ networks:
 
 volumes:
   postgres_data:
+  merchant_sqlite_data:

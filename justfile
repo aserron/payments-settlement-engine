@@ -13,8 +13,7 @@ contracts-check:
 
 # Run unit tests across all initialized polyglot services
 test-unit:
-    @echo "Running unit tests across initialized polyglot services..."
-    @echo "Service test suites will be wired as services are scaffolded (PSE-006..PSE-018)."
+    pnpm --filter @pse/merchant-service test
 
 # Boot core headless stack (PostgreSQL, Redis, backend services)
 up:
