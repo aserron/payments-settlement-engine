@@ -129,10 +129,21 @@ describe("traffic-simulator HTTP API", () => {
 
       const presets = await app.inject({ method: "GET", url: "/v1/sim/presets" });
       expect(presets.statusCode).toBe(200);
-      const presetNames = (presets.json().items as Array<{ name: string }>).map((p) => p.name);
+      const presetItems = presets.json().items as Array<{
+        name: string;
+        seed: number;
+        tps: number;
+        duration_seconds: number;
+        merchant_count: number;
+        duplicate_ratio_bps: number;
+      }>;
+      const presetNames = presetItems.map((p) => p.name);
       expect(presetNames).toEqual(
         expect.arrayContaining(["steady-state", "duplicate-storm", "fx-stampede", "fx-outage"]),
       );
+      const steadyPreset = presetItems.find((p) => p.name === "steady-state");
+      expect(steadyPreset?.seed).toBe(1001);
+      expect(steadyPreset?.tps).toBe(40);
 
       const unknownPreset = await app.inject({
         method: "POST",
@@ -207,6 +218,28 @@ describe("traffic-simulator HTTP API", () => {
       });
       expect(verify.statusCode).toBe(200);
       expect(verify.json().matched).toBe(true);
+
+      // Replaying the exact same seed produces 0 new 201s, yet cumulative ground-truth verify still passes.
+      const replayStart = await app.inject({
+        method: "POST",
+        url: "/v1/sim/runs",
+        payload: {
+          preset: "steady-state",
+          seed: 123,
+          tps: 20,
+          duration_seconds: 1,
+          duplicate_ratio_bps: 1000,
+        },
+      });
+      expect(replayStart.statusCode).toBe(201);
+      const replayRunId = replayStart.json().run_id as string;
+      await runner.waitForRun(replayRunId);
+      const replayVerify = await app.inject({
+        method: "POST",
+        url: `/v1/sim/runs/${replayRunId}/verify`,
+      });
+      expect(replayVerify.statusCode).toBe(200);
+      expect(replayVerify.json().matched).toBe(true);
 
       // Proxy actions.
       const settleAction = await app.inject({

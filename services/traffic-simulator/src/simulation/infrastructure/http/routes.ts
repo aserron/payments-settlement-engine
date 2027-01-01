@@ -54,6 +54,11 @@ export function registerRoutes(app: FastifyInstance, deps: RouteDependencies): v
     items: (deps.presetLoader?.list() ?? []).map((p) => ({
       name: p.name,
       description: p.description,
+      seed: p.seed,
+      merchant_count: p.merchant_count,
+      tps: p.tps,
+      duration_seconds: p.duration_seconds,
+      duplicate_ratio_bps: p.duplicate_ratio_bps,
     })),
   }));
 
