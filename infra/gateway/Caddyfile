@@ -1,0 +1,35 @@
+http://:8080 {
+    handle /health {
+        respond "ok" 200
+    }
+
+    handle_path /api/merchants/* {
+        reverse_proxy merchant-service:8081
+    }
+
+    handle_path /api/fx/* {
+        reverse_proxy fx-service:8082
+    }
+
+    handle_path /api/settlement/* {
+        reverse_proxy settlement-service:8083
+    }
+
+    handle_path /api/audit/* {
+        reverse_proxy audit-monitor-service:8084
+    }
+
+    handle_path /api/sim/* {
+        reverse_proxy traffic-simulator:8085 {
+            flush_interval -1
+        }
+    }
+
+    handle /audit* {
+        reverse_proxy audit-ui:5173
+    }
+
+    handle /sim* {
+        reverse_proxy simulator-ui:5174
+    }
+}
