@@ -1,0 +1,35 @@
+{
+  "name": "@pse/merchant-service",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Authoritative merchant registry microservice with NestJS and SQLite WAL",
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node --no-warnings=ExperimentalWarning dist/main.js",
+    "lint": "eslint src test",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:unit": "vitest run test/unit",
+    "test:integration": "vitest run test/integration"
+  },
+  "dependencies": {
+    "@nestjs/common": "^11.1.0",
+    "@nestjs/core": "^11.1.0",
+    "@nestjs/platform-express": "^11.1.0",
+    "reflect-metadata": "^0.2.2",
+    "rxjs": "^7.8.2"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.30.0",
+    "@nestjs/testing": "^11.1.0",
+    "@types/express": "^5.0.0",
+    "@types/node": "^22.15.0",
+    "@types/supertest": "^6.0.3",
+    "eslint": "^9.30.0",
+    "prettier": "^3.6.0",
+    "supertest": "^7.1.0",
+    "typescript": "^5.8.0",
+    "typescript-eslint": "^8.35.0",
+    "vitest": "^3.2.0"
+  }
+}
