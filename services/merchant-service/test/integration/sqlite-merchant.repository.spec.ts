@@ -2,7 +2,10 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { MerchantAlreadyExistsError } from "../../src/merchants/domain/domain-errors";
+import {
+  MerchantAlreadyExistsError,
+  MerchantVersionConflictError,
+} from "../../src/merchants/domain/domain-errors";
 import { Merchant } from "../../src/merchants/domain/merchant.entity";
 import { SqliteDatabase } from "../../src/merchants/infrastructure/persistence/sqlite-database";
 import { SqliteMerchantRepository } from "../../src/merchants/infrastructure/persistence/sqlite-merchant.repository";
@@ -131,5 +134,36 @@ describe("SqliteMerchantRepository (WAL integration)", () => {
       "mrc_01",
       "mrc_03",
     ]);
+  });
+
+  it("enforces optimistic CAS version check across concurrent writers without losing updates", () => {
+    const m = makeMerchant({ id: "mrc_cas_1" });
+    repo.insert(m);
+
+    // Concurrent status transition increments internal version 1 -> 2.
+    repo.updateStatus(
+      { ...m, status: "PAYOUT_HOLD", updated_at: "2027-01-01T12:05:00.000Z" },
+      "ACTIVE",
+      "Concurrent hold",
+      1,
+    );
+
+    // Stale expectedVersion=1 must fail with HTTP 409 MerchantVersionConflictError.
+    expect(() =>
+      repo.updateRules(
+        { ...m, fee_bps: 300, updated_at: "2027-01-01T12:06:00.000Z" },
+        1,
+      ),
+    ).toThrow(MerchantVersionConflictError);
+
+    // Atomic update preserves PAYOUT_HOLD status while updating rules and advancing version.
+    const latest = repo.updateRulesAtomic("mrc_cas_1", (current) => ({
+      ...current,
+      fee_bps: 325,
+      updated_at: "2027-01-01T12:07:00.000Z",
+    }));
+    expect(latest.status).toBe("PAYOUT_HOLD");
+    expect(latest.fee_bps).toBe(325);
+    expect(repo.findById("mrc_cas_1")?.status).toBe("PAYOUT_HOLD");
   });
 });

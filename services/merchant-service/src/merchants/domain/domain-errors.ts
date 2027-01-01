@@ -81,3 +81,15 @@ export class MerchantAlreadyExistsError extends DomainError {
     });
   }
 }
+
+export class MerchantVersionConflictError extends DomainError {
+  constructor(merchantId: string) {
+    super({
+      status: 409,
+      type: `${ERROR_BASE_URI}/merchant-version-conflict`,
+      title: "Merchant Concurrent Modification",
+      code: "MERCHANT_VERSION_CONFLICT",
+      detail: `Merchant '${merchantId}' was modified concurrently; retry update.`,
+    });
+  }
+}

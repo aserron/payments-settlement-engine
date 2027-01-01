@@ -17,6 +17,7 @@ CREATE TABLE IF NOT EXISTS merchants (
     fixed_fee_minor INTEGER NOT NULL CHECK (fixed_fee_minor >= 0),
     min_payout_minor INTEGER NOT NULL CHECK (min_payout_minor >= 0),
     status TEXT NOT NULL CHECK (status IN ('ACTIVE', 'SUSPENDED', 'PAYOUT_HOLD')),
+    version INTEGER NOT NULL DEFAULT 1,
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
 );
@@ -46,6 +47,14 @@ export class SqliteDatabase {
     this.db.exec("PRAGMA busy_timeout = 5000;");
     this.db.exec("PRAGMA foreign_keys = ON;");
     this.db.exec(SCHEMA_SQL);
+    this.ensureVersionColumn();
+  }
+
+  private ensureVersionColumn(): void {
+    const columns = this.db.prepare("PRAGMA table_info(merchants);").all() as Array<{ name: string }>;
+    if (!columns.some((col) => col.name === "version")) {
+      this.db.exec("ALTER TABLE merchants ADD COLUMN version INTEGER NOT NULL DEFAULT 1;");
+    }
   }
 
   getPragmas(): SqlitePragmas {
