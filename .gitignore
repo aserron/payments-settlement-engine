@@ -1,0 +1,102 @@
+# ==============================================================================
+# Polyglot Monorepo .gitignore
+# Stack: Java (Maven) | Go | Python | Node.js / TypeScript / React | SQLite | Docker
+# ==============================================================================
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
+*.iml
+*.ipr
+*.iws
+*.swp
+*.swo
+*~
+
+# Environment & Secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+*.p12
+
+# Logs & Temp
+*.log
+logs/
+tmp/
+temp/
+
+# Java / Maven / Gradle
+target/
+*.class
+*.jar
+*.war
+*.ear
+.mvn/timing.properties
+.gradle/
+hs_err_pid*
+
+# Go
+bin/
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+coverage.txt
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+ENV/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
+dist/
+build/
+*.egg-info/
+.eggs/
+
+# Node.js / TypeScript / React
+node_modules/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+.pnpm-store/
+.vite/
+.next/
+out/
+coverage/
+*.lcov
+*.tsbuildinfo
+
+# Databases & Local Data
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+data/
+
+# Docker & Local Overrides
+docker-compose.override.yml
+
+# Protobuf generated stubs (uncomment if generated during build/CI instead of committed)
+# *_pb2.py
+# *_pb2.pyi
+# *_pb2_grpc.py
+# *.pb.go
