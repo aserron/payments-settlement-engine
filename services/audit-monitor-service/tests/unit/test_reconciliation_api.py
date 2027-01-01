@@ -1,5 +1,7 @@
 """API unit tests for reconciliation endpoints and RFC 9457 error handling."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from uuid import UUID, uuid4
 
@@ -40,6 +42,10 @@ class InMemoryReconciliationRepo:
         self._batches = batches
         self._items = items
         self._reports: dict[UUID, ReconciliationReport] = {}
+
+    @contextmanager
+    def open_snapshot(self) -> Iterator["InMemoryReconciliationRepo"]:
+        yield self
 
     def list_sales(self) -> list[SaleSnapshot]:
         return list(self._sales)

@@ -1,5 +1,6 @@
 """Outbound ports for reconciliation."""
 
+from contextlib import AbstractContextManager
 from typing import Protocol
 from uuid import UUID
 
@@ -13,7 +14,9 @@ from audit_monitor.reconciliation.domain.models import (
 )
 
 
-class SettlementReadPort(Protocol):
+class SettlementSnapshotSession(Protocol):
+    """Consistent read-only snapshot view across settlement tables."""
+
     def list_sales(self) -> list[SaleSnapshot]: ...
 
     def list_ledger_entries(self) -> list[LedgerEntrySnapshot]: ...
@@ -21,6 +24,10 @@ class SettlementReadPort(Protocol):
     def list_batches(self) -> list[BatchSnapshot]: ...
 
     def list_batch_items(self) -> list[BatchItemSnapshot]: ...
+
+
+class SettlementReadPort(Protocol):
+    def open_snapshot(self) -> AbstractContextManager[SettlementSnapshotSession]: ...
 
 
 class ReconciliationRepositoryPort(Protocol):

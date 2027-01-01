@@ -1,5 +1,6 @@
 """FastAPI application factory and production entrypoint for audit-monitor-service."""
 
+import asyncio
 import logging
 import time
 from collections.abc import AsyncIterator, Awaitable, Callable
@@ -97,9 +98,27 @@ def create_app(
             alert_repo=monitoring_repo,
             clock=clock,
         )
+
+        stop_event = asyncio.Event()
+
+        async def _alert_evaluator_loop() -> None:
+            interval = max(1, cfg.alert_sync_interval_seconds)
+            while not stop_event.is_set():
+                try:
+                    await asyncio.to_thread(app.state.alert_service.evaluate_alerts)
+                except Exception:
+                    logger.exception("background_alert_evaluation_failed")
+                try:
+                    await asyncio.wait_for(stop_event.wait(), timeout=interval)
+                except TimeoutError:
+                    continue
+
+        evaluator_task = asyncio.create_task(_alert_evaluator_loop())
         try:
             yield
         finally:
+            stop_event.set()
+            await evaluator_task
             merchant_client.close()
             fx_client.close()
             database.close()

@@ -239,6 +239,12 @@ export function fetchAlerts(filters: {
   );
 }
 
+export function evaluateAlerts(): Promise<AlertList> {
+  return requestJson<AlertList>(`${AUDIT_API_BASE}/v1/audit/alerts/evaluate`, {
+    method: "POST",
+  });
+}
+
 export function updateAlert(
   alertId: string,
   status: AlertStatus,

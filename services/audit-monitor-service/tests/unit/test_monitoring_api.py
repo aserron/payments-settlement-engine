@@ -1,6 +1,9 @@
 """API unit tests for sale trace, stuck-state alerts lifecycle, and telemetry endpoints."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
+import threading
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -16,6 +19,8 @@ from audit_monitor.monitoring.domain.models import (
     AlertCandidate,
     AlertSeverity,
     AlertStatus,
+    AlertTransitionOutcome,
+    AlertTransitionResult,
     CurrencyVolume,
     TimeseriesPoint,
 )
@@ -37,6 +42,8 @@ class InMemoryMonitoringRepo:
         self.sale_id = uuid4()
         self.now = now
         self.alerts: dict[UUID, Alert] = {}
+        self._lock = threading.Lock()
+        self.sync_calls = 0
         self.unbatched_sales: list[SaleSnapshot] = [
             SaleSnapshot(
                 id=uuid4(),
@@ -74,6 +81,19 @@ class InMemoryMonitoringRepo:
             {"batch_id": str(uuid4()), "status": "PAID", "is_active": True},
         ]
 
+    @contextmanager
+    def open_monitoring_snapshot(self) -> Iterator["InMemoryMonitoringRepo"]:
+        yield self
+
+    @contextmanager
+    def try_with_sync_lock(self) -> Iterator[bool]:
+        acquired = self._lock.acquire(blocking=False)
+        try:
+            yield acquired
+        finally:
+            if acquired:
+                self._lock.release()
+
     def list_unbatched_sales(self) -> list[SaleSnapshot]:
         return list(self.unbatched_sales)
 
@@ -81,6 +101,7 @@ class InMemoryMonitoringRepo:
         return []
 
     def sync_alerts(self, candidates: list[AlertCandidate], now: datetime) -> None:
+        self.sync_calls += 1
         existing_by_key = {a.dedup_key: a for a in self.alerts.values()}
         active_keys = {c.dedup_key for c in candidates}
         for c in candidates:
@@ -132,31 +153,37 @@ class InMemoryMonitoringRepo:
     def get_alert(self, alert_id: UUID) -> Alert | None:
         return self.alerts.get(alert_id)
 
-    def update_alert(
+    def transition_alert(
         self,
         *,
         alert_id: UUID,
         status: AlertStatus,
         note: str | None,
         updated_at: datetime,
-    ) -> Alert | None:
-        existing = self.alerts.get(alert_id)
-        if existing is None:
-            return None
-        updated = Alert(
-            id=existing.id,
-            dedup_key=existing.dedup_key,
-            code=existing.code,
-            severity=existing.severity,
-            status=status,
-            message=existing.message,
-            entity_id=existing.entity_id,
-            note=note if note is not None else existing.note,
-            created_at=existing.created_at,
-            updated_at=updated_at,
-        )
-        self.alerts[alert_id] = updated
-        return updated
+    ) -> AlertTransitionResult:
+        with self._lock:
+            existing = self.alerts.get(alert_id)
+            if existing is None:
+                return AlertTransitionResult(outcome=AlertTransitionOutcome.NOT_FOUND)
+            if existing.status == AlertStatus.RESOLVED and status != AlertStatus.RESOLVED:
+                return AlertTransitionResult(
+                    outcome=AlertTransitionOutcome.ALREADY_RESOLVED,
+                    alert=existing,
+                )
+            updated = Alert(
+                id=existing.id,
+                dedup_key=existing.dedup_key,
+                code=existing.code,
+                severity=existing.severity,
+                status=status,
+                message=existing.message,
+                entity_id=existing.entity_id,
+                note=note if note is not None else existing.note,
+                created_at=existing.created_at,
+                updated_at=updated_at,
+            )
+            self.alerts[alert_id] = updated
+            return AlertTransitionResult(outcome=AlertTransitionOutcome.UPDATED, alert=updated)
 
     def get_total_sales(self) -> int:
         return 3
@@ -245,8 +272,17 @@ def test_monitoring_trace_alerts_and_metrics_api() -> None:
         assert client.get(f"/v1/audit/trace/sales/{uuid4()}").status_code == 404
         assert client.get("/v1/audit/trace/sales/bad").status_code == 400
 
+        # GET /v1/audit/alerts is pure read (0 sync writes) until evaluate runs.
+        assert client.get("/v1/audit/alerts").json()["items"] == []
+        assert repo.sync_calls == 0
+
+        eval_res = client.post("/v1/audit/alerts/evaluate")
+        assert eval_res.status_code == 200
+        assert repo.sync_calls == 1
+
         alerts_res = client.get("/v1/audit/alerts?status=OPEN&severity=WARNING")
         assert alerts_res.status_code == 200
+        assert repo.sync_calls == 1
         assert len(alerts_res.json()["items"]) == 1
         alert_id = alerts_res.json()["items"][0]["id"]
 

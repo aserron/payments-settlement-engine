@@ -18,6 +18,18 @@ class AlertSeverity(StrEnum):
     CRITICAL = "CRITICAL"
 
 
+class AlertTransitionOutcome(StrEnum):
+    UPDATED = "UPDATED"
+    NOT_FOUND = "NOT_FOUND"
+    ALREADY_RESOLVED = "ALREADY_RESOLVED"
+
+
+@dataclass(frozen=True)
+class AlertTransitionResult:
+    outcome: AlertTransitionOutcome
+    alert: "Alert | None" = None
+
+
 @dataclass(frozen=True)
 class SaleTrace:
     sale_id: UUID

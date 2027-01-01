@@ -18,3 +18,4 @@ class Settings(BaseSettings):
     merchant_service_url: str = Field(default="http://localhost:8081", alias="MERCHANT_SERVICE_URL")
     cutoff_interval_seconds: int = Field(default=300, alias="AUDIT_CUTOFF_INTERVAL_SECONDS")
     overdue_locked_seconds: int = Field(default=300, alias="AUDIT_OVERDUE_LOCKED_SECONDS")
+    alert_sync_interval_seconds: int = Field(default=5, alias="AUDIT_ALERT_SYNC_INTERVAL_SECONDS")
