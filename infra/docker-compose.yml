@@ -39,7 +39,7 @@ services:
       PORT: "8081"
       DATABASE_PATH: /data/merchants.db
     ports:
-      - "8081:8081"
+      - "${MERCHANT_HOST_PORT:-8081}:8081"
     volumes:
       - merchant_sqlite_data:/data
     healthcheck:
@@ -118,6 +118,39 @@ services:
     networks:
       - settlement-net
 
+  traffic-simulator:
+    build:
+      context: ..
+      dockerfile: services/traffic-simulator/Dockerfile
+    environment:
+      PORT: "8085"
+      DATABASE_PATH: /data/simulator.db
+      PRESETS_DIR: /app/presets
+      MERCHANT_SERVICE_URL: http://merchant-service:8081
+      FX_SERVICE_URL: http://fx-service:8082
+      SETTLEMENT_SERVICE_URL: http://settlement-service:8083
+      AUDIT_SERVICE_URL: http://audit-monitor-service:8084
+    ports:
+      - "8085:8085"
+    volumes:
+      - sim_sqlite_data:/data
+    depends_on:
+      merchant-service:
+        condition: service_healthy
+      fx-service:
+        condition: service_healthy
+      settlement-service:
+        condition: service_healthy
+      audit-monitor-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8085/health >/dev/null || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+    networks:
+      - settlement-net
+
   gateway:
     image: caddy:2-alpine
     profiles: ["ui"]
@@ -140,3 +173,4 @@ networks:
 volumes:
   postgres_data:
   merchant_sqlite_data:
+  sim_sqlite_data:
