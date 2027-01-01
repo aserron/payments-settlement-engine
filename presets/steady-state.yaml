@@ -1,0 +1,25 @@
+name: steady-state
+description: Balanced multi-currency workload with Zipf skew and light idempotent retries.
+seed: 1001
+merchant_count: 10
+tps: 40
+duration_seconds: 3
+zipf_exponent: 1.1
+duplicate_ratio_bps: 500
+mutation_ratio_bps: 0
+cross_merchant_dup_ratio_bps: 0
+ticket_median_minor: 5000
+ticket_sigma: 0.6
+currency_weights:
+  - currency: USD
+    weight: 40
+  - currency: EUR
+    weight: 25
+  - currency: BRL
+    weight: 15
+  - currency: UYU
+    weight: 10
+  - currency: GBP
+    weight: 10
+fx_flush_cache: false
+restore_fx_faults_on_finish: false
