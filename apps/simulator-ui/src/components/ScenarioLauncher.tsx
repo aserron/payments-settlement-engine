@@ -45,7 +45,22 @@ export function ScenarioLauncher({
           <select
             id="sim-preset"
             value={params.preset}
-            onChange={(e) => onChange({ ...params, preset: e.target.value })}
+            onChange={(e) => {
+              const name = e.target.value;
+              const chosen = presets.find((p) => p.name === name);
+              if (chosen) {
+                onChange({
+                  preset: name,
+                  seed: chosen.seed ?? params.seed,
+                  merchantCount: chosen.merchant_count ?? params.merchantCount,
+                  tps: chosen.tps ?? params.tps,
+                  durationSeconds: chosen.duration_seconds ?? params.durationSeconds,
+                  duplicateRatioBps: chosen.duplicate_ratio_bps ?? params.duplicateRatioBps,
+                });
+              } else {
+                onChange({ ...params, preset: name });
+              }
+            }}
           >
             <option value="">Custom parameters</option>
             {presets.map((p) => (

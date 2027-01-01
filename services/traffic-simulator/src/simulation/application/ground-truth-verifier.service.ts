@@ -32,7 +32,9 @@ export class GroundTruthVerifierService {
       );
     }
 
-    const expected = this.repository.getCurrencyTotalsForRun(runId);
+    // audit-monitor-service reports cumulative ledger totals across all runs, so compare
+    // against cumulative accepted 201 Created sales stored in SQLite (distinct sale_id).
+    const expected = this.repository.getAllCurrencyTotals();
     const reconciliation = await this.auditApi.runReconciliation();
     const summary = await this.auditApi.getMetricsSummary();
 

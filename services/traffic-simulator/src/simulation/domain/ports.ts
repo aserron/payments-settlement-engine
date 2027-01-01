@@ -21,6 +21,7 @@ export interface SimRepositoryPort {
   getRun(runId: string): SimRun | null;
   listRuns(): SimRun[];
   getCurrencyTotalsForRun(runId: string): CurrencyExpectedTotal[];
+  getAllCurrencyTotals(): CurrencyExpectedTotal[];
 }
 
 export interface MerchantApiPort {

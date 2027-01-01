@@ -78,6 +78,43 @@ describe("SqliteSimRepository", () => {
       expect(totals).toEqual([
         { currency: "USD", count: 2n, gross_minor: 3160n },
       ]);
+
+      const runId2 = "01950a00-0000-7000-8000-000000000002";
+      repo.createRun({
+        run_id: runId2,
+        preset: "steady-state",
+        status: "COMPLETED",
+        seed: 1002,
+        started_at: "2027-01-01T12:01:00Z",
+        ended_at: "2027-01-01T12:01:01Z",
+        counters: {
+          total_sent: 1,
+          count_201: 1,
+          count_200: 0,
+          count_409: 0,
+          count_422: 0,
+          count_503: 0,
+          count_other_error: 0,
+        },
+      });
+      repo.recordAcceptedSale({
+        run_id: runId2,
+        sale_id: "s3",
+        merchant_id: "mrc_3",
+        transaction_id: "tx_3",
+        presentment_currency: "EUR",
+        presentment_amount_minor: 500,
+        settlement_currency: "EUR",
+        settlement_gross_minor: 500,
+        fee_minor: 5,
+        net_merchant_minor: 495,
+        accepted_at: "2027-01-01T12:01:01Z",
+      });
+
+      expect(repo.getAllCurrencyTotals()).toEqual([
+        { currency: "EUR", count: 1n, gross_minor: 500n },
+        { currency: "USD", count: 2n, gross_minor: 3160n },
+      ]);
     } finally {
       db.close();
     }

@@ -162,4 +162,27 @@ export class SqliteSimRepository implements SimRepositoryPort {
       gross_minor: BigInt(row.gross_sum),
     }));
   }
+
+  getAllCurrencyTotals(): CurrencyExpectedTotal[] {
+    const rows = this.sqlite.db
+      .prepare(
+        `SELECT settlement_currency,
+                COUNT(DISTINCT sale_id) AS cnt,
+                COALESCE(SUM(settlement_gross_minor), 0) AS gross_sum
+         FROM sim_accepted_sales
+         GROUP BY settlement_currency
+         ORDER BY settlement_currency ASC`,
+      )
+      .all() as unknown as Array<{
+      settlement_currency: string;
+      cnt: number;
+      gross_sum: number;
+    }>;
+
+    return rows.map((row) => ({
+      currency: row.settlement_currency,
+      count: BigInt(row.cnt),
+      gross_minor: BigInt(row.gross_sum),
+    }));
+  }
 }

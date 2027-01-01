@@ -19,6 +19,11 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
 export interface PresetSummary {
   name: string;
   description: string;
+  seed?: number;
+  merchant_count?: number;
+  tps?: number;
+  duration_seconds?: number;
+  duplicate_ratio_bps?: number;
 }
 
 export interface SimOutcomeCounters {
