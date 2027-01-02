@@ -3,12 +3,14 @@
 FROM node:24-alpine AS builder
 WORKDIR /app
 
-RUN npm install -g pnpm@12.31.0
+RUN --mount=type=cache,target=/root/.npm \
+    npm install -g pnpm@12.31.0
 
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
 COPY apps/simulator-ui/package.json ./apps/simulator-ui/package.json
 
-RUN pnpm install --frozen-lockfile --filter simulator-ui...
+RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store \
+    pnpm install --frozen-lockfile --filter simulator-ui...
 
 COPY apps/simulator-ui ./apps/simulator-ui
 RUN pnpm --filter simulator-ui run build

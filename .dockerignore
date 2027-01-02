@@ -4,9 +4,16 @@
 **/dist
 **/target
 **/coverage
+**/.venv
+**/.pytest_cache
+**/.ruff_cache
+**/.mypy_cache
+**/__pycache__
 **/*.db
 **/*.db-wal
 **/*.db-shm
 .env
 .env.*
 docs
+scripts
+infra

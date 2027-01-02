@@ -3,16 +3,19 @@
 FROM node:24-alpine AS builder
 WORKDIR /app
 
-RUN npm install -g pnpm@12.31.0
+RUN --mount=type=cache,target=/root/.npm \
+    npm install -g pnpm@12.31.0
 
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
 COPY services/traffic-simulator/package.json ./services/traffic-simulator/package.json
 
-RUN pnpm install --frozen-lockfile --filter @pse/traffic-simulator...
+RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store \
+    pnpm install --frozen-lockfile --filter @pse/traffic-simulator...
 
 COPY services/traffic-simulator ./services/traffic-simulator
 RUN pnpm --filter @pse/traffic-simulator run build
-RUN pnpm --filter @pse/traffic-simulator --prod deploy --legacy /app/deploy
+RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store \
+    pnpm --filter @pse/traffic-simulator --prod deploy --legacy /app/deploy
 
 FROM node:24-alpine AS runtime
 WORKDIR /app

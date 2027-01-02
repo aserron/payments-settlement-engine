@@ -7,21 +7,27 @@ PG_BROWSER_HOST_PORT ?= 5050
 PRESET ?= steady-state
 SERVICE ?=
 
-COMPOSE_PWSH = pwsh -NoLogo -NoProfile -Command "$$env:GATEWAY_HOST_PORT='$(GATEWAY_HOST_PORT)'; $$env:MERCHANT_HOST_PORT='$(MERCHANT_HOST_PORT)'; $$env:PG_BROWSER_HOST_PORT='$(PG_BROWSER_HOST_PORT)';
+COMPOSE_PWSH = pwsh -NoLogo -NoProfile -Command "$$env:DOCKER_BUILDKIT='1'; $$env:COMPOSE_BAKE='true'; $$env:GATEWAY_HOST_PORT='$(GATEWAY_HOST_PORT)'; $$env:MERCHANT_HOST_PORT='$(MERCHANT_HOST_PORT)'; $$env:PG_BROWSER_HOST_PORT='$(PG_BROWSER_HOST_PORT)';
 
-.PHONY: help build build-apps lint-ui up up-core down restart clear rebuild-dbs info ps logs test contracts verify
+.PHONY: help build build-apps lint-ui ci-local up up-core down restart rebuild clear rebuild-dbs info ps logs test contracts verify
 
 help: ## Show available project commands
 	@pwsh -NoLogo -NoProfile -Command "Write-Host 'Payments Settlement Engine - Project Commands' -ForegroundColor Cyan; Select-String -Path Makefile -Pattern '^[a-zA-Z0-9_-]+:.*?## ' | ForEach-Object { $$p = $$_.Line -split ':\s*##\s*', 2; Write-Host ('  make {0,-14} {1}' -f $$p[0], $$p[1]) }"
 
-build: ## Build all Docker images (services + UIs + gateway)
-	@$(COMPOSE_PWSH) docker compose -f $(COMPOSE_FILE) --profile ui build; exit $$LASTEXITCODE"
+build: ## Build all Docker images in parallel with BuildKit caching
+	@$(COMPOSE_PWSH) docker compose -f $(COMPOSE_FILE) --profile ui build --parallel; exit $$LASTEXITCODE"
 
 build-apps: ## Typecheck and build frontend UI bundles locally
 	pnpm --filter audit-ui run build && pnpm --filter simulator-ui run build
 
 lint-ui: ## Lint frontend UI sources with ESLint
 	pnpm --filter audit-ui run lint && pnpm --filter simulator-ui run lint
+
+ci-local: ## Run full CI Gate 1 (contracts, ESLint, tsc, Vite, Go vet, Ruff, Mypy)
+	pnpm run contracts:lint && pnpm --filter @pse/merchant-service run lint && pnpm --filter @pse/merchant-service run typecheck && pnpm --filter @pse/traffic-simulator run lint && pnpm --filter @pse/traffic-simulator run typecheck && pnpm --filter audit-ui run lint && pnpm --filter audit-ui run build && pnpm --filter simulator-ui run lint && pnpm --filter simulator-ui run build && go -C services/fx-service vet ./... && uv --directory services/audit-monitor-service run ruff check src tests && uv --directory services/audit-monitor-service run ruff format --check src tests && uv --directory services/audit-monitor-service run mypy src
+
+rebuild: ## Rebuild and restart a single service fast (usage: make rebuild SERVICE=fx-service)
+	@pwsh -NoLogo -NoProfile -Command "if (-not '$(SERVICE)') { Write-Error 'Set SERVICE=<name>, e.g. make rebuild SERVICE=fx-service'; exit 1 }; $$env:DOCKER_BUILDKIT='1'; $$env:GATEWAY_HOST_PORT='$(GATEWAY_HOST_PORT)'; $$env:MERCHANT_HOST_PORT='$(MERCHANT_HOST_PORT)'; $$env:PG_BROWSER_HOST_PORT='$(PG_BROWSER_HOST_PORT)'; docker compose -f $(COMPOSE_FILE) --profile ui up -d --build --no-deps --wait $(SERVICE); exit $$LASTEXITCODE"
 
 up: ## Start full stack (Postgres, Redis, services, Caddy gateway, UIs, Adminer)
 	@$(COMPOSE_PWSH) docker compose -f $(COMPOSE_FILE) --profile ui up -d --wait; if ($$LASTEXITCODE -ne 0) { exit $$LASTEXITCODE }; Write-Host ''; Write-Host 'Stack ready:' -ForegroundColor Green; Write-Host '  Audit Console:      http://localhost:$(GATEWAY_HOST_PORT)/audit/'; Write-Host '  Simulator Console:  http://localhost:$(GATEWAY_HOST_PORT)/sim/'; Write-Host '  PostgreSQL Browser: http://localhost:$(PG_BROWSER_HOST_PORT)/'; Write-Host '  FX Service Stats:   http://localhost:8082/v1/fx/stats'"

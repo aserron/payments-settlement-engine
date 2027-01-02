@@ -3,12 +3,14 @@
 FROM node:24-alpine AS builder
 WORKDIR /app
 
-RUN npm install -g pnpm@12.31.0
+RUN --mount=type=cache,target=/root/.npm \
+    npm install -g pnpm@12.31.0
 
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
 COPY apps/audit-ui/package.json ./apps/audit-ui/package.json
 
-RUN pnpm install --frozen-lockfile --filter audit-ui...
+RUN --mount=type=cache,id=pnpm-store,target=/root/.local/share/pnpm/store \
+    pnpm install --frozen-lockfile --filter audit-ui...
 
 COPY apps/audit-ui ./apps/audit-ui
 RUN pnpm --filter audit-ui run build
