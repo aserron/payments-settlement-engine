@@ -176,6 +176,8 @@ services:
       ADMINER_DEFAULT_SERVER: postgres
     ports:
       - "${PG_BROWSER_HOST_PORT:-5050}:8080"
+    volumes:
+      - ./pg-browser/adminer.css:/var/www/html/adminer.css:ro
     depends_on:
       postgres:
         condition: service_healthy
