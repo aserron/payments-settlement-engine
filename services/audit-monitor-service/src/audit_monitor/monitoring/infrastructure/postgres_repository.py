@@ -104,13 +104,12 @@ class PostgresMonitoringRepository:
 
     @contextmanager
     def open_monitoring_snapshot(self) -> Iterator[_PostgresMonitoringSnapshot]:
-        with self._database.pool.connection() as conn:
-            with conn.cursor() as cur:
-                cur.execute("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
-                try:
-                    yield _PostgresMonitoringSnapshot(cur)
-                finally:
-                    conn.rollback()
+        with self._database.pool.connection() as conn, conn.cursor() as cur:
+            cur.execute("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            try:
+                yield _PostgresMonitoringSnapshot(cur)
+            finally:
+                conn.rollback()
 
     @contextmanager
     def try_with_sync_lock(self) -> Iterator[bool]:

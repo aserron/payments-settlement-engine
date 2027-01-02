@@ -1,9 +1,9 @@
 """API unit tests for sale trace, stuck-state alerts lifecycle, and telemetry endpoints."""
 
+import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
-import threading
 from typing import Any
 from uuid import UUID, uuid4
 

@@ -349,9 +349,7 @@ def test_audit_app_readonly_isolation_and_full_reconciliation() -> None:
             from audit_monitor.monitoring.domain.models import AlertStatus
             from audit_monitor.shared.domain.errors import DomainError
 
-            resolved = alert_svc.update_alert(
-                alert_id=target_alert.id, status=AlertStatus.RESOLVED
-            )
+            resolved = alert_svc.update_alert(alert_id=target_alert.id, status=AlertStatus.RESOLVED)
             assert resolved.status == AlertStatus.RESOLVED
             with pytest.raises(DomainError) as exc_info:
                 alert_svc.update_alert(alert_id=target_alert.id, status=AlertStatus.OPEN)

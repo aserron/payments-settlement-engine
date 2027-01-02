@@ -149,13 +149,12 @@ class PostgresReconciliationRepository:
 
     @contextmanager
     def open_snapshot(self) -> Iterator[_PostgresSnapshotSession]:
-        with self._database.pool.connection() as conn:
-            with conn.cursor() as cur:
-                cur.execute("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
-                try:
-                    yield _PostgresSnapshotSession(cur)
-                finally:
-                    conn.rollback()
+        with self._database.pool.connection() as conn, conn.cursor() as cur:
+            cur.execute("BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY")
+            try:
+                yield _PostgresSnapshotSession(cur)
+            finally:
+                conn.rollback()
 
     def list_sales(self) -> list[SaleSnapshot]:
         with self.open_snapshot() as snap:
